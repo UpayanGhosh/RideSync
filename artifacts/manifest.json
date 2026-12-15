@@ -1,0 +1,222 @@
+{
+  "created_utc": "2026-10-25T05:30:14.465412+00:00",
+  "version": "0.2.0-offline-prototype",
+  "version_code": 4,
+  "goal_file": "ridesync/docs/GOAL.md",
+  "artifacts": [
+    {
+      "file": "ridesync-offline.apk",
+      "flavor": "offline",
+      "bytes": 32882968,
+      "sha256": "6a33539a4b5a5b55ae8b794633ec616506bf491e5b2dedf732e7659f49a8642b",
+      "requires_google_key": false,
+      "physical_device_tested": false
+    },
+    {
+      "file": "ridesync-p1-display-test.apk",
+      "flavor": "demo",
+      "bytes": 31881583,
+      "sha256": "3db8709a0ee72f7125418bcc274ddb74defbbf10c79c41875810fd2881791ebd",
+      "requires_google_key": false,
+      "physical_device_tested": false
+    }
+  ],
+  "map_stack": {
+    "renderer": "Mapsforge 0.25.0",
+    "router": "BRouter",
+    "brouter_commit": "29898106b555e342ff3ade7ae3e9c1ae6644a43b",
+    "google_navigation_sdk_present": false,
+    "google_api_key_metadata_present": false,
+    "required_paid_mapping_api": false,
+    "hosted_router_required": false,
+    "regional_map_and_routing_import_required": true,
+    "test_datasets_packaged": false
+  },
+  "host_tests": [
+    {
+      "variant": "testDebugUnitTest",
+      "suite": "app.ridesync.core.MapsImportTest",
+      "tests": 5,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDebugUnitTest",
+      "suite": "app.ridesync.core.OfflineRouterTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDebugUnitTest",
+      "suite": "app.ridesync.core.ProtocolTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDebugUnitTest",
+      "suite": "app.ridesync.core.RouteProgressTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.DashboardProjectionTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.OfflineFilesTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.RecorderTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.RideServiceLifetimeTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.ShortLinkIntegrationTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testDemoDebugUnitTest",
+      "suite": "app.ridesync.ShortLinkResolverTest",
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.DashboardProjectionTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.OfflineFilesTest",
+      "tests": 4,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.OfflineRenderingTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.RecorderTest",
+      "tests": 3,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.RideServiceLifetimeTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.ShortLinkIntegrationTest",
+      "tests": 6,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    },
+    {
+      "variant": "testOfflineDebugUnitTest",
+      "suite": "app.ridesync.ShortLinkResolverTest",
+      "tests": 9,
+      "failures": 0,
+      "errors": 0,
+      "skipped": 0
+    }
+  ],
+  "host_test_executions": 91,
+  "distinct_host_tests": 59,
+  "lint": {
+    "demo": {
+      "errors": 0,
+      "warnings": 13
+    },
+    "offline": {
+      "errors": 0,
+      "warnings": 14
+    }
+  },
+  "stress_tests": {
+    "real_offline_routes": 30,
+    "route_progress_positions": 3001,
+    "atomic_data_replacements_per_flavor": 100,
+    "native_offline_frame_intervals": 300,
+    "local_https_imports_per_flavor": 200,
+    "mixed_resolver_imports_per_flavor": 1000,
+    "local_projection_start_sequences_per_flavor": 300,
+    "local_projection_udp_datagrams_per_flavor": 1500,
+    "service_virtual_hours_per_flavor": 8
+  },
+  "build_test_lint_log": ".cache/logs/run-9e8xvyoj.log",
+  "apk_signature_verification": {
+    "demo": "v2 verified; one debug signer",
+    "offline": "v2 verified; one debug signer"
+  },
+  "live_maps_link": {
+    "result": "passed",
+    "link_sha256": "8f1bd0739528d0af8f729f236d2c70f6caf22a90be71ee2f491865430f973695",
+    "environment_variable": "RIDESYNC_LIVE_MAPS_LINK",
+    "physical_android_share_flow_tested": false
+  },
+  "previous_version_device_validation": {
+    "version": "0.1.0-prototype",
+    "instrumentation": "3 passed",
+    "model": "SM-S928B",
+    "android": "17",
+    "api": 37,
+    "evidence": ".cache/prototype/device-tests.log",
+    "applies_to_current_apks": false
+  },
+  "current_build_installed_on_phone": false,
+  "screen_off_tested": false,
+  "tft_hardware_verified": false,
+  "automatic_dashboard_reconnection": false,
+  "local_off_route_recalculation_implemented": true,
+  "local_reroute_failure_host_tested": true
+}

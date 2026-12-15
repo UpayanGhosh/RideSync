@@ -1,0 +1,73 @@
+{
+  "date": "2026-11-18",
+  "version": "0.3.2-online-prototype",
+  "version_code": 7,
+  "package": "app.ridesync.prototype",
+  "file": "ridesync-online.apk",
+  "bytes": 31783364,
+  "sha256": "ff98b8c1d334ca8832b650f72fb2f76bbeda4460cc503a5c31927541a1d4f113",
+  "signer_certificate_sha256": "40b847bdc78e02bec92201103bbccb20fc8310579b4c7e0771775de58017b92e",
+  "previous_builds": [
+    {
+      "file": "legacy/ridesync-online-0.3.1.apk",
+      "sha256": "84bf48c7d5fe44350d461af62418648d8bc364a9c7be12814bc904f6850cd185",
+      "host_log": ".cache/logs/run-es8xon3i.log",
+      "device_log": ".cache/logs/run-ll24dzcc.log"
+    },
+    {
+      "file": "legacy/ridesync-online-0.3.0.apk",
+      "sha256": "e7e16609e6ec3003877aeb9cf0cea59fa1386acfa63e71a1473c9f112dbb5b48",
+      "host_log": ".cache/logs/run-7b3z8jkl.log",
+      "device_log": ".cache/logs/run-h7xwt_0g.log"
+    }
+  ],
+  "map_stack": {
+    "renderer": "OpenStreetMap visible raster tiles and Android Canvas",
+    "router": "Valhalla motorcycle",
+    "public_router_usage": "Private low-volume trial. No availability guarantee.",
+    "regional_data_import_required": false,
+    "google_api_key_required": false,
+    "new_routes_and_uncached_tiles_require_internet": true
+  },
+  "host_validation": {
+    "passed": 156,
+    "failed": 0,
+    "skipped": 3,
+    "skip_reason": "Optional live Google short-link test in each app flavor",
+    "online_navigation_tests": 6,
+    "pairing_tests_per_app_flavor": 5,
+    "recovery_tests_per_app_flavor": 5,
+    "stress": "100 stable-stream outages per app flavor in virtual time; preceding local route, viewport and Android Wi-Fi callback fixtures also passed",
+    "lint_errors": 0,
+    "lint_warnings": 16,
+    "log": ".cache/logs/run-5zy094sg.log"
+  },
+  "public_service_probe": "In 0.3.0 one motorcycle request using synthetic Berlin coordinates returned HTTP 200, route status 0, one leg and three maneuvers.",
+  "phone_validation": {
+    "model": "SM-S928B",
+    "installed_hash_verified": true,
+    "android_share_target_registered": true,
+    "instrumentation_tests_passed": 5,
+    "instrumentation_scope": "AVC/RTP encoding, decoder refresh after encoder replacement, diagnostic bundle hashes and sensitive-field rejection, and a synthetic Maps link through routing and tile fixtures to Android-decoded 526-by-300 frames before and after simulated movement.",
+    "synthetic_route_pipeline": {
+      "test": "app.ridesync.OnlineProjectionDeviceTest#sharedDestinationRendersMovingMapThatDecodesFromRtp",
+      "routing_and_tiles": "In-process HTTP response fixtures. No public endpoint or personal location used.",
+      "evidence_scope": "Google Maps URL parsing, route request construction, map rendering, encoder, RTP reassembly and Android decoding. No system share chooser, live GPS fix, foreground lock lifecycle or physical dashboard exercised.",
+      "initial_harness_failure_log": ".cache/logs/run-oecar1s3.log",
+      "test_build_log": ".cache/logs/run-fgx69yh8.log"
+    },
+    "log": ".cache/logs/run-hhlxk4cd.log"
+  },
+  "pairing_fixture": "Shadows Android network selection and tests real app RSA authentication against a loopback UDP responder. No physical Wi-Fi picker or bike exercised.",
+  "physical_dash_pairing_verified": false,
+  "physical_tft_verified": false,
+  "physical_screen_off_verified": false,
+  "physical_accuracy_and_display_latency_verified": false,
+  "automatic_dashboard_wifi_reconnect": {
+    "implemented": true,
+    "verified_in_local_fixture": true,
+    "verified_on_physical_dash": false,
+    "backoff_ms": [2000, 4000, 8000],
+    "stable_period_to_reset_retry_budget_ms": 30000
+  }
+}

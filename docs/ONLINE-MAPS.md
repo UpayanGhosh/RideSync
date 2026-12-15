@@ -1,0 +1,13 @@
+# Online navigation
+
+Pair the dash once using **Tripper TFT → Pair dash** and choose your bike in Android's Wi-Fi dialog. Share a destination from Google Maps to RideSync, review it, choose **Navigation**, and start with precise GPS and mobile data enabled. RideSync uses supported links as destinations and stops, computes its own motorcycle route, and retains the current route in memory while the session runs. There is no regional file picker in this build.
+
+## Services and data
+
+- The private-rider prototype requests routes and reroutes from the public FOSSGIS Valhalla endpoint. It identifies itself, throttles route requests, and recalculates only after multiple off-route fixes. The public endpoint has service and fair-use limits and no availability guarantee. A production build should point to a suitable open-source Valhalla deployment using `-PridesyncRouteUrl=https://your-host.example/route`. See [Valhalla's service policy](https://github.com/valhalla/valhalla#demo-server).
+- The renderer requests only OpenStreetMap tiles visible in the current viewport and keeps a bounded HTTP cache that uses provider cache headers. It displays attribution on the dashboard map. The community tile service is best effort. See the [OpenStreetMap Foundation tile policy](https://operations.osmfoundation.org/policies/tiles/) and [OpenStreetMap attribution](https://www.openstreetmap.org/copyright).
+- Route requests send the origin, destination and intermediate stops to the configured router. Tile requests indicate the map area being displayed. Short-link expansion and name resolution may contact Google Maps and the Android device's geocoding provider respectively. The diagnostic recorder excludes map links, route coordinates and Wi-Fi credentials.
+
+An initial route requires internet access. During an active ride, the phone continues tracking GPS and drawing the last route when internet drops. It labels missing tiles and unavailable rerouting, then retries as connectivity returns. The dashboard uses its own Wi-Fi sockets. After a dashboard Wi-Fi drop, the foreground service retains the route and GPS and tries up to three times to reauthenticate and start a fresh video stream. Android may require Wi-Fi approval again. Verify recovery and mobile-data coexistence on the actual phone and bike using the [parked test procedure](GARAGE-TEST.md).
+
+Royal Enfield's Tripper Dash uses Google Maps and can retain the last downloaded route after signal loss. RideSync uses an independent open stack and may choose different roads. [Royal Enfield Tripper Dash](https://www.royalenfield.com/in/en/tripper-dash/)

@@ -1,0 +1,14 @@
+Mapsforge 0.25.0: copyright Mapsforge contributors. LGPL v3 with the upstream
+waiver of sections 4(d) and 4(e). Unmodified library sources are available in
+the corresponding org.mapsforge 0.25.0 source JARs on Maven Central and at
+https://github.com/mapsforge/mapsforge . Full GPL/LGPL texts accompany this file.
+
+BRouter: MIT licence, copyright BRouter contributors. Pinned source commit
+29898106b555e342ff3ade7ae3e9c1ae6644a43b is included in this project. The complete
+licence is in assets/routing/BROUTER-LICENSE.txt. RideSync's motorcycle profile
+is derived from that revision's car-vario profile, using motorcycle access tags.
+
+Map data: copyright OpenStreetMap contributors, ODbL.
+https://www.openstreetmap.org/copyright
+Regional maps/routing files are imported separately by the user. Visible data
+attribution is drawn on each navigation frame.

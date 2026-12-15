@@ -1,0 +1,257 @@
+package app.ridesync.navigation
+
+import android.Manifest.permission.ACCESS_FINE_LOCATION
+import android.app.Activity
+import android.content.Context
+import android.content.pm.PackageManager.PERMISSION_GRANTED
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import android.location.Geocoder
+import android.location.Location
+import android.location.LocationListener
+import android.location.LocationManager
+import android.os.CancellationSignal
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
+import android.text.TextUtils
+import android.text.TextPaint
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.lifecycleScope
+import app.ridesync.RideSyncApp
+import app.ridesync.core.FixState
+import app.ridesync.core.ImportedRoute
+import app.ridesync.core.NavigationFix
+import app.ridesync.core.OfflineRoute
+import app.ridesync.core.Place
+import app.ridesync.core.RoutePoint
+import app.ridesync.core.RouteTracker
+import app.ridesync.core.distanceMeters
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import java.util.Locale
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+private data class PreparedNavigation(val route: OfflineRoute, val origin: NavigationFix)
+
+object NavigationProvider : NavigationBridge {
+    override val available = true
+    private var preparation: Job? = null
+    private var prepared: PreparedNavigation? = null
+    private var maps: OnlineMaps? = null
+
+    override fun prepare(activity: Activity, route: ImportedRoute, ready: (Boolean, String) -> Unit) {
+        stop()
+        preparation = (activity as LifecycleOwner).lifecycleScope.launch {
+            try {
+                val fix = withTimeout(25_000) { currentLocation(activity) }
+                require(SystemClock.elapsedRealtime() - fix.elapsedMs in 0..10_000 && fix.accuracyMeters in 0.0..50.0) {
+                    "Wait for a fresh, accurate GPS fix and try again"
+                }
+                val stops = withContext(Dispatchers.IO) {
+                    listOf(fix.point) + (route.waypoints + route.destination).map { resolvePlace(activity, it) }
+                }
+                val services = maps ?: OnlineMaps.create(activity.applicationContext).also { maps = it }
+                val calculated = services.route(stops)
+                ensureActive()
+                prepared = PreparedNavigation(calculated, fix)
+                ready(true, "Route ready")
+            } catch (_: TimeoutCancellationException) {
+                ready(false, "No fresh GPS fix. Move to an open area and try again.")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                (activity.application as RideSyncApp).recorder.error("online.prepare", e)
+                ready(false, if (e is IllegalArgumentException || e is IllegalStateException) {
+                    e.message ?: "Could not prepare navigation"
+                } else "Route unavailable. Check mobile internet and try again.")
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolvePlace(context: Context, place: Place): RoutePoint {
+        place.latitude?.let { return RoutePoint(it, requireNotNull(place.longitude)) }
+        require(!place.query.isNullOrBlank() && Geocoder.isPresent()) { "Share a destination with coordinates" }
+        val matches = Geocoder(context).getFromLocationName(place.query!!, 2).orEmpty()
+        require(matches.size == 1 && matches.single().hasLatitude() && matches.single().hasLongitude()) {
+            "Destination lookup is unavailable or ambiguous. Share coordinates instead."
+        }
+        return RoutePoint(matches.single().latitude, matches.single().longitude)
+    }
+
+    private suspend fun currentLocation(context: Context): NavigationFix = suspendCancellableCoroutine { continuation ->
+        require(ContextCompat.checkSelfPermission(context, ACCESS_FINE_LOCATION) == PERMISSION_GRANTED) { "Precise location permission is required" }
+        val manager = context.getSystemService(LocationManager::class.java)
+        require(manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) { "Enable GPS location and try again" }
+        val signal = CancellationSignal()
+        continuation.invokeOnCancellation { signal.cancel() }
+        manager.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, context.mainExecutor) { location ->
+            if (location == null) continuation.resumeWithException(IllegalStateException("No GPS fix available"))
+            else continuation.resumeWith(runCatching { location.navigationFix() })
+        }
+    }
+
+    override fun renderer(context: Context): FrameSource = OnlineScene(context, checkNotNull(prepared), checkNotNull(maps))
+
+    override fun stop() {
+        preparation?.cancel()
+        preparation = null
+        prepared = null
+    }
+}
+
+private fun Location.navigationFix() = NavigationFix(RoutePoint(latitude, longitude), if (hasAccuracy()) accuracy.toDouble() else Double.NaN, elapsedRealtimeNanos / 1_000_000)
+
+/** The foreground service owns this renderer, location listener and route for the whole ride. */
+private class OnlineScene(private val context: Context, prepared: PreparedNavigation, private val maps: OnlineMaps) : FrameSource {
+    private val handler = Handler(Looper.getMainLooper())
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private val locationManager = context.getSystemService(LocationManager::class.java)
+    private val log = (context.applicationContext as RideSyncApp).recorder
+    private val bitmap = Bitmap.createBitmap(FRAME_WIDTH, FRAME_HEIGHT, Bitmap.Config.ARGB_8888)
+    private val canvas = Canvas(bitmap)
+    private val map = OnlineMapFrame(maps, scope)
+    private val text = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.WHITE }
+    private val panel = Paint().apply { color = 0xee101418.toInt() }
+    private var route = prepared.route
+    private var tracker = RouteTracker(route)
+    private var goodFix = prepared.origin
+    private var issue = FixState.STALE
+    private var closed = false
+    private var rerouting = false
+    private var rerouteFailed = false
+    private var lastReroute: Long? = null
+    private var offRouteFixes = 0
+    private var mapComplete: Boolean? = null
+    private val remainingStops = route.stops.drop(1).toMutableList()
+    private var onFrame: ((Bitmap) -> Unit)? = null
+    private var onFailure: ((Throwable) -> Unit)? = null
+    private val listener = LocationListener { location ->
+        if (!closed) runCatching { update(location.navigationFix()) }.onFailure {
+            issue = FixState.INACCURATE
+            log.error("location.invalid", it)
+        }
+    }
+    private val tick = object : Runnable {
+        override fun run() {
+            if (closed) return
+            try {
+                render()
+                onFrame?.invoke(bitmap)
+                handler.postDelayed(this, 250)
+            } catch (e: Exception) {
+                onFailure?.invoke(e)
+            }
+        }
+    }
+
+    override fun start(onFrame: (Bitmap) -> Unit, onFailure: (Throwable) -> Unit) {
+        this.onFrame = onFrame
+        this.onFailure = onFailure
+        try {
+            if (ContextCompat.checkSelfPermission(context, ACCESS_FINE_LOCATION) != PERMISSION_GRANTED) {
+                throw SecurityException("Precise location permission is required")
+            }
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
+            update(goodFix)
+            handler.post(tick)
+        } catch (e: Exception) {
+            close()
+            onFailure(e)
+        }
+    }
+
+    private fun render() {
+        val complete = map.draw(canvas, goodFix.point, route.points, route.stops.last())
+        if (mapComplete != complete) {
+            mapComplete = complete
+            log.event("online.basemap", mapOf("status" to if (complete) "ready" else "incomplete"))
+        }
+        val progress = tracker.current(SystemClock.elapsedRealtime())
+        val state = if (progress.state == FixState.STALE) FixState.STALE else issue
+        val title = when {
+            state == FixState.STALE -> "GPS stale · position not current"
+            state == FixState.INACCURATE -> "GPS accuracy poor"
+            rerouting -> "Off route · recalculating"
+            state == FixState.OFF_ROUTE -> if (rerouteFailed) "Off route · reroute unavailable" else "Off route"
+            state == FixState.NEAR_DESTINATION -> "Destination nearby"
+            progress.distanceRemaining < 30 -> "Route end · verify final approach"
+            else -> progress.maneuver?.instruction ?: "Continue on route"
+        }
+        val remaining = if (progress.distanceRemaining < 1000) "${progress.distanceRemaining.toInt()} m"
+            else "%.1f km".format(Locale.US, progress.distanceRemaining / 1000)
+        val turn = progress.distanceToTurn?.let { "${it.toInt()} m to maneuver · " }.orEmpty()
+        caption(title, 270f, 59f, 16f)
+        caption(if (complete) "$turn$remaining remaining" else "Map tiles unavailable · $remaining left", 246f, 79f, 13f)
+        caption("© OpenStreetMap contributors", 182f, 271f, 12f)
+    }
+
+    private fun caption(label: String, width: Float, y: Float, size: Float) {
+        text.textSize = size
+        val trimmed = TextUtils.ellipsize(label, text, width - 12f, TextUtils.TruncateAt.END).toString()
+        val center = FRAME_WIDTH / 2f
+        canvas.drawRoundRect(center - width / 2, y - size - 2, center + width / 2, y + 5, 5f, 5f, panel)
+        canvas.drawText(trimmed, center - text.measureText(trimmed) / 2f, y, text)
+    }
+
+    private fun update(fix: NavigationFix) {
+        val now = SystemClock.elapsedRealtime()
+        issue = tracker.update(fix, now).state
+        if (issue == FixState.STALE || issue == FixState.INACCURATE) return
+        goodFix = fix
+        while (remainingStops.size > 1 && distanceMeters(fix.point, remainingStops.first()) < 30) remainingStops.removeAt(0)
+        offRouteFixes = if (issue == FixState.OFF_ROUTE) offRouteFixes + 1 else 0
+        if (offRouteFixes >= 3 && !rerouting && lastReroute?.let { now - it < 30_000 } != true) reroute(fix, now)
+    }
+
+    private fun reroute(fix: NavigationFix, now: Long) {
+        rerouting = true
+        lastReroute = now
+        offRouteFixes = 0
+        val stops = listOf(fix.point) + remainingStops.toList()
+        scope.launch {
+            try {
+                val next = maps.route(stops)
+                ensureActive()
+                route = next
+                tracker = RouteTracker(next)
+                issue = tracker.update(goodFix, SystemClock.elapsedRealtime()).state
+                rerouteFailed = false
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                rerouteFailed = true
+                log.error("online.reroute", e)
+            } finally {
+                rerouting = false
+            }
+        }
+    }
+
+    override fun close() {
+        if (closed) return
+        closed = true
+        handler.removeCallbacks(tick)
+        scope.cancel()
+        locationManager.removeUpdates(listener)
+        map.close()
+        bitmap.recycle()
+        onFrame = null
+        onFailure = null
+    }
+}
