@@ -31,7 +31,19 @@ object ShortLinkResolver {
     }
 
     /** No arbitrary fetches, cross-host redirects, cookies, JS or private-network targets. */
-    suspend fun resolve(url: String): ImportResult = resolve(url,::redirect)
+    suspend fun resolve(url: String, record: (String) -> Unit = {}): ImportResult =
+        resolve(url) { uri, secureDns ->
+            record(if (secureDns) "secure_dns" else "system_dns")
+            try {
+                redirect(uri, secureDns)
+            } catch (e: NoRedirect) {
+                record("http_${e.code}")
+                throw e
+            } catch (e: IOException) {
+                record(e.javaClass.simpleName)
+                throw e
+            }
+        }
 
     internal suspend fun resolve(url: String, request: (URI, Boolean) -> String): ImportResult = withContext(Dispatchers.IO) {
         try {

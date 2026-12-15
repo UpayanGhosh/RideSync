@@ -46,6 +46,24 @@ class RecorderTest {
             assertThrows(IllegalArgumentException::class.java) { log.event("test",mapOf(field to "secret")) }
         }
     }
+    @Test fun pairingHistorySurvivesRestartAfterTwoDaysButExpiresAfterSeven() {
+        val context = RuntimeEnvironment.getApplication()
+        val log = FlightRecorder(context)
+        log.clear()
+        log.event("ui.pair_requested", critical = true)
+        val file = java.io.File(context.filesDir, "diagnostics").listFiles()!!.single()
+        val day = 86_400_000L
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 2 * day))
+        val restarted = FlightRecorder(context)
+        ZipFile(restarted.export()).use { zip ->
+            val entry = zip.getEntry("logs/${file.name}")
+            assertTrue(zip.getInputStream(entry).bufferedReader().readText().contains("ui.pair_requested"))
+        }
+        assertTrue(file.setLastModified(System.currentTimeMillis() - 8 * day))
+        FlightRecorder(context)
+        assertFalse(file.exists())
+    }
+
     @Test fun logRotationIsBounded() {
         val context=RuntimeEnvironment.getApplication()
         val log=FlightRecorder(context)

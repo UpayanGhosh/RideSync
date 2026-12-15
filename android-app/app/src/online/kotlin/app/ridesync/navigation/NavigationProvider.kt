@@ -26,6 +26,8 @@ import app.ridesync.RideSyncApp
 import app.ridesync.core.FixState
 import app.ridesync.core.ImportedRoute
 import app.ridesync.core.NavigationFix
+import app.ridesync.core.OutputTarget
+import app.ridesync.core.SessionPhase
 import app.ridesync.core.OfflineRoute
 import app.ridesync.core.Place
 import app.ridesync.core.RoutePoint
@@ -39,6 +41,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
@@ -58,27 +61,39 @@ object NavigationProvider : NavigationBridge {
     override fun prepare(activity: Activity, route: ImportedRoute, ready: (Boolean, String) -> Unit) {
         stop()
         preparation = (activity as LifecycleOwner).lifecycleScope.launch {
+            val log = (activity.application as RideSyncApp).recorder
+            var stage = "gps"
             try {
+                log.event("online.gps_requested")
                 val fix = withTimeout(25_000) { currentLocation(activity) }
                 require(SystemClock.elapsedRealtime() - fix.elapsedMs in 0..10_000 && fix.accuracyMeters in 0.0..50.0) {
                     "Wait for a fresh, accurate GPS fix and try again"
                 }
+                stage = "geocode"
+                log.event("online.resolving_stops", mapOf("count" to route.waypoints.size + 1))
                 val stops = withContext(Dispatchers.IO) {
                     listOf(fix.point) + (route.waypoints + route.destination).map { resolvePlace(activity, it) }
                 }
+                stage = "route"
+                log.event("online.route_requested")
                 val services = maps ?: OnlineMaps.create(activity.applicationContext).also { maps = it }
                 val calculated = services.route(stops) { endpoint, gap ->
-                    confirmApproach(activity, endpoint, gap)
+                    log.event("online.approach_offered")
+                    confirmApproach(activity, endpoint, gap).also {
+                        log.event("online.approach_reviewed", mapOf("granted" to it))
+                    }
                 }
                 ensureActive()
+                log.event("online.route_ready", mapOf("count" to calculated.maneuvers.size))
                 prepared = PreparedNavigation(calculated, fix)
                 ready(true, "Route ready")
             } catch (_: TimeoutCancellationException) {
+                log.event("online.gps_timeout")
                 ready(false, "No fresh GPS fix. Move to an open area and try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                (activity.application as RideSyncApp).recorder.error("online.prepare", e)
+                log.error("online.prepare.$stage", e)
                 ready(false, if (e is IllegalArgumentException || e is IllegalStateException) {
                     e.message ?: "Could not prepare navigation"
                 } else "Route unavailable. Check mobile internet and try again.")
@@ -154,6 +169,7 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
     private var lastReroute: Long? = null
     private var offRouteFixes = 0
     private var mapComplete: Boolean? = null
+    private var lastReportedState: FixState? = null
     private val remainingStops = route.stops.drop(1).toMutableList()
     private var onFrame: ((Bitmap) -> Unit)? = null
     private var onFailure: ((Throwable) -> Unit)? = null
@@ -194,12 +210,28 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
 
     private fun render() {
         val complete = map.draw(canvas, goodFix.point, route.points, route.stops.last())
-        if (mapComplete != complete) {
+        val mapChanged = mapComplete != complete
+        if (mapChanged) {
             mapComplete = complete
             log.event("online.basemap", mapOf("status" to if (complete) "ready" else "incomplete"))
         }
         val progress = tracker.current(SystemClock.elapsedRealtime())
         val state = if (progress.state == FixState.STALE) FixState.STALE else issue
+        if (mapChanged || state != lastReportedState) {
+            (context.applicationContext as RideSyncApp).session.update { session ->
+                if (session.output != OutputTarget.SIMULATOR || session.phase != SessionPhase.STREAMING) session
+                else session.copy(message = when {
+                    state == FixState.STALE -> "Waiting for a fresh GPS position"
+                    state == FixState.INACCURATE -> "GPS accuracy is low"
+                    state == FixState.OFF_ROUTE -> "Off route. Checking for a new route…"
+                    !complete -> "Route ready. Waiting for map tiles…"
+                    state == FixState.NEAR_DESTINATION -> "Destination nearby"
+                    else -> "Route, GPS and map ready"
+                })
+            }
+            log.event("online.position", mapOf("status" to state.name))
+            lastReportedState = state
+        }
         val title = when {
             state == FixState.STALE -> "GPS stale · position not current"
             state == FixState.INACCURATE -> "GPS accuracy poor"
@@ -236,6 +268,7 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
     }
 
     private fun reroute(fix: NavigationFix, now: Long) {
+        log.event("online.reroute_requested")
         rerouting = true
         lastReroute = now
         offRouteFixes = 0
@@ -248,6 +281,7 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
                 tracker = RouteTracker(next)
                 issue = tracker.update(goodFix, SystemClock.elapsedRealtime()).state
                 rerouteFailed = false
+                log.event("online.reroute_ready")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {

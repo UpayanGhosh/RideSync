@@ -18,7 +18,8 @@ import java.util.zip.ZipOutputStream
 /** Local bounded recorder. Never pass URLs, coordinates, SSIDs, credentials or packet bytes. */
 class FlightRecorder(private val context: Context) {
     private val directory = File(context.filesDir, "diagnostics").apply { mkdirs() }
-    private var file = File(directory, "events-${System.currentTimeMillis()}.jsonl")
+    private fun newFile() = File(directory, "events-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6)}.jsonl")
+    private var file = newFile()
     private val recent = MutableStateFlow<List<String>>(emptyList())
     val lines = recent.asStateFlow()
     private var createdAt=System.currentTimeMillis()
@@ -52,7 +53,7 @@ class FlightRecorder(private val context: Context) {
         val encoded = (obj.toString()+"\n").toByteArray()
         try {
             if (file.length()+encoded.size > 1_048_576 || System.currentTimeMillis()-createdAt > 24*60*60*1000L) {
-                file = File(directory, "events-${System.currentTimeMillis()}-${UUID.randomUUID().toString().take(6)}.jsonl")
+                file = newFile()
                 createdAt=System.currentTimeMillis()
                 prune()
             }
@@ -73,7 +74,7 @@ class FlightRecorder(private val context: Context) {
     fun markIssue() = event("user.issue_marked", mapOf("event_id" to UUID.randomUUID().toString()), true)
     private fun prune() {
         val files = directory.listFiles()?.filter { it.extension == "jsonl" }?.sortedByDescending { it.lastModified() }.orEmpty()
-        files.forEachIndexed { index, f -> if (index >= 7 || System.currentTimeMillis()-f.lastModified() > 24*60*60*1000L) if (f != file) f.delete() }
+        files.forEachIndexed { index, f -> if (index >= 7 || System.currentTimeMillis()-f.lastModified() > 7*24*60*60*1000L) if (f != file) f.delete() }
     }
     @Synchronized fun export(): File {
         event("diagnostics.export_requested")

@@ -114,7 +114,7 @@ class RideService:Service() {
                             startRenderer(selected)
                             if(!failure) {
                                 startEncoder()
-                                phase(SessionPhase.STREAMING,"Local encoder test · no TFT connected")
+                                phase(SessionPhase.STREAMING,if(selected==SceneSource.NAVIGATION) "Route calculated. Rendering map…" else "Generating a moving pattern")
                             }
                         }
                     }
