@@ -21,7 +21,13 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import rikka.shizuku.Shizuku
 
-@Composable internal fun GmapsChecklist(canStart: Boolean, hasBike: Boolean, onBike: () -> Unit) {
+@Composable internal fun GmapsChecklist(
+    canStart: Boolean,
+    hasBike: Boolean,
+    destination: String,
+    onDestinationChange: (String) -> Unit,
+    onBike: (String?) -> Unit
+) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     var revision by remember { mutableIntStateOf(0) }
@@ -49,13 +55,23 @@ import rikka.shizuku.Shizuku
     val nearby = remember(revision) { ContextCompat.checkSelfPermission(context, Manifest.permission.NEARBY_WIFI_DEVICES) == PackageManager.PERMISSION_GRANTED }
     Surface(shape = MaterialTheme.shapes.medium) {
         Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Pre-ride checklist", style = MaterialTheme.typography.titleLarge)
+            Text("Google Maps navigation", style = MaterialTheme.typography.titleLarge)
+            OutlinedTextField(
+                value = destination,
+                onValueChange = onDestinationChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Destination (optional — or start in Maps)") },
+                singleLine = true,
+                enabled = canStart
+            )
+            Text("Enter a place, address, or share a Google Maps link to RideSync to start two-wheeler navigation automatically. Leave blank to project an already-running Maps route.", style = MaterialTheme.typography.bodySmall)
             Text("Shizuku: " + if (!connected) "start Shizuku" else if (granted) "ready" else "permission needed")
-            Text("Shizuku reads navigation notifications, moves Maps to the bike display, and controls the phone screen. Caller and media sharing are optional.")
             if (!connected) Text("Start Shizuku first, then return here. Google Maps remains available on your phone.")
             if (connected && !granted) OutlinedButton(onClick = { Shizuku.requestPermission(710); revision++ }) { Text("Allow Shizuku") }
             OutlinedButton(onClick = {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0")).setPackage("com.google.android.apps.maps")
+                val dest = destination.trim()
+                val uri = if (dest.isNotEmpty()) Uri.parse("google.navigation:q=${Uri.encode(dest)}&mode=l") else Uri.parse("geo:0,0")
+                val intent = Intent(Intent.ACTION_VIEW, uri).setPackage("com.google.android.apps.maps")
                 try { context.startActivity(intent) } catch (_: android.content.ActivityNotFoundException) {
                     context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://maps.google.com")))
                 }
@@ -84,12 +100,14 @@ import rikka.shizuku.Shizuku
                 Switch(checked = secureScreenFallback, onCheckedChange = { secureScreenFallback = it; preferences.edit().putBoolean("secure_screen_fallback", it).apply() })
             }
             if (secureScreenFallback) Text("Keeps Android awake behind the secure lock screen and blanks the panel. Some devices may not support this.")
-            Button(onClick = onBike, enabled = canStart && hasBike && granted, modifier = Modifier.fillMaxWidth()) { Text("Start Google Maps on bike") }
-
+            Button(
+                onClick = { onBike(destination.trim().takeIf { it.isNotEmpty() }) },
+                enabled = canStart && hasBike && granted,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Start Google Maps on bike") }
         }
     }
 }
-
 
 @Composable internal fun GmapsDiagnostics(canStart: Boolean, onVdashDemo: () -> Unit, onVdashMaps: () -> Unit) {
     val granted = Shizuku.pingBinder() && Shizuku.checkSelfPermission() == PackageManager.PERMISSION_GRANTED

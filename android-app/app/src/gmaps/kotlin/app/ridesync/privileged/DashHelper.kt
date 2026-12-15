@@ -5,6 +5,7 @@ import android.content.ContextWrapper
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.hardware.display.VirtualDisplayConfig
+import android.net.Uri
 import android.os.Bundle
 import android.os.IBinder
 import android.os.Looper
@@ -114,20 +115,31 @@ class DashHelper : IDashHelper.Stub() {
         if (task()?.second == displayId && mapsOwnsDisplay()) return "ok"
         return if (command("monkey", "-p", MAPS, "1") != null) "ok" else "unavailable"
     }
+    @Synchronized override fun startNavigation(displayId: Int, destination: String?): String {
+        val target = display?.display?.displayId ?: return "unavailable"
+        val dest = destination?.trim()?.take(256).orEmpty()
+        if (displayId != target || client == null || dest.isEmpty()) return "unavailable"
+        blockPip()
+        val uri = "google.navigation:q=${Uri.encode(dest)}&mode=l"
+        return if (command("am", "start", "--display", target.toString(), "-a", "android.intent.action.VIEW", "-d", uri, MAPS) != null) "ok" else "unavailable"
+    }
     @Synchronized override fun resumeMaps(): Boolean {
         val target = display?.display?.displayId ?: return false
         if (!mapsOwnsDisplay()) return false
         return command("am", "start", "--display", target.toString(), "-a", "android.intent.action.MAIN", "-c", "android.intent.category.LAUNCHER", "-p", MAPS) != null
     }
+    private fun blockPip(): Boolean {
+        if (pip != null) return true
+        val result = command("appops", "get", MAPS, "PICTURE_IN_PICTURE") ?: return false
+        val old = Regex("PICTURE_IN_PICTURE: (allow|ignore|deny|default|foreground)").find(result)?.groupValues?.get(1) ?: if (result.contains("No operations", ignoreCase = true)) "default" else return false
+        pip = old
+        if (command("appops", "set", MAPS, "PICTURE_IN_PICTURE", "ignore") == null) { pip = null; return false }
+        return true
+    }
     @Synchronized override fun moveTask(taskId: Int, displayId: Int): String {
         val target = display?.display?.displayId ?: return "unavailable"
         if (client == null || task()?.first != taskId || (displayId != 0 && displayId != target)) return "unavailable"
-        if (displayId != 0 && pip == null) {
-            val result = command("appops", "get", MAPS, "PICTURE_IN_PICTURE") ?: return "unavailable"
-            val old = Regex("PICTURE_IN_PICTURE: (allow|ignore|deny|default|foreground)").find(result)?.groupValues?.get(1) ?: if (result.contains("No operations", ignoreCase = true)) "default" else return "unavailable"
-            pip = old
-            if (command("appops", "set", MAPS, "PICTURE_IN_PICTURE", "ignore") == null) { pip = null; return "unavailable" }
-        }
+        if (displayId != 0 && !blockPip()) return "unavailable"
         val success = command("am", "display", "move-stack", taskId.toString(), displayId.toString()) != null
         if (displayId == 0 || !success) restorePip()
         return if (success) "ok" else "unavailable"
@@ -182,7 +194,8 @@ class DashHelper : IDashHelper.Stub() {
         } } catch (_: Exception) { }
     }
     @Synchronized override fun key(code: Int) {
-        if (client != null && display != null && code in listOf(223, 224)) command("input", "keyevent", code.toString())
+        val allowed = code in listOf(223, 224) || (callsAllowed && code in listOf(6, 79))
+        if (client != null && display != null && allowed) command("input", "keyevent", code.toString())
     }
     @Synchronized override fun feed(): Bundle {
         val b = Bundle()
@@ -221,6 +234,9 @@ class DashHelper : IDashHelper.Stub() {
         callsAllowed = false; mediaAllowed = false; mediaManager = null
         try { client?.unlinkToDeath(death, 0) } catch (_: NoSuchElementException) { }; client = null
     }
-    override fun destroy() = release()
+    override fun destroy() {
+        release()
+        System.exit(0)
+    }
     companion object { private const val MAPS = "com.google.android.apps.maps" }
 }

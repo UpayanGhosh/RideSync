@@ -6,7 +6,5 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
 dependencies {
-    implementation(project(":brouter"))
     testImplementation("junit:junit:4.13.2")
-    testImplementation(project(":routing-fixtures"))
 }
