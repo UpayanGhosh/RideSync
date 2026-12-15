@@ -8,6 +8,10 @@ import android.os.Looper
 import app.ridesync.core.MapsImport
 import app.ridesync.core.ImportResult
 import app.ridesync.core.RoutePoint
+import app.ridesync.core.NavigationFix
+import app.ridesync.navigation.firstUsableFix
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.withTimeoutOrNull
 import app.ridesync.navigation.MapTile
 import app.ridesync.navigation.OnlineMapFrame
 import app.ridesync.navigation.OnlineMaps
@@ -64,6 +68,35 @@ class OnlineNavigationTest {
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
         server.close()
+    }
+
+    @Test fun waitsThroughPoorAndStaleReadingsThenStopsAtFirstGoodFix() = runBlocking {
+        val good = NavigationFix(origin, 50.0, 10_000)
+        var stopped = false
+        val fixes = flow {
+            try {
+                repeat(1000) { emit(good.copy(accuracyMeters = 51.0)) }
+                emit(good.copy(elapsedMs = 9_999))
+                emit(good.copy(elapsedMs = 20_001))
+                emit(good.copy(accuracyMeters = Double.NaN))
+                emit(good)
+                fail("Should have stopped collecting")
+            } finally { stopped = true }
+        }
+        assertEquals(good, fixes.firstUsableFix { 20_000L })
+        assertTrue(stopped)
+    }
+
+    @Test fun timeoutReleasesUnusableLocationStream() = runBlocking {
+        var stopped = false
+        val fixes = flow {
+            try {
+                emit(NavigationFix(origin, 105.0, 1L))
+                kotlinx.coroutines.awaitCancellation()
+            } finally { stopped = true }
+        }
+        assertNull(withTimeoutOrNull(100L) { fixes.firstUsableFix { 2L } })
+        assertTrue(stopped)
     }
 
     @Test fun googleShareCoordinatesReachMotorcycleRouterWithoutRegionalFiles() = runBlocking {

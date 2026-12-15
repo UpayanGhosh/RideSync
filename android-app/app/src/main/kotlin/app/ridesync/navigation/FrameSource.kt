@@ -12,6 +12,7 @@ interface FrameSource : AutoCloseable {
 }
 interface NavigationBridge {
     val available: Boolean
+    suspend fun warmLocation(context: Context) {}
     fun prepare(activity: Activity, route: ImportedRoute, ready: (Boolean, String) -> Unit)
     fun renderer(context: Context): FrameSource
     fun stop()

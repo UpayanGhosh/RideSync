@@ -13,7 +13,6 @@ import android.location.Geocoder
 import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
-import android.os.CancellationSignal
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -48,7 +47,13 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import java.util.Locale
 import kotlin.coroutines.resume
-import kotlin.coroutines.resumeWithException
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.first
+
+internal suspend fun Flow<NavigationFix>.firstUsableFix(now: () -> Long): NavigationFix =
+    first { now() - it.elapsedMs in 0..10_000 && it.accuracyMeters in 0.0..50.0 }
 
 private data class PreparedNavigation(val route: OfflineRoute, val origin: NavigationFix)
 
@@ -65,9 +70,8 @@ object NavigationProvider : NavigationBridge {
             var stage = "gps"
             try {
                 log.event("online.gps_requested")
-                val fix = withTimeout(25_000) { currentLocation(activity) }
-                require(SystemClock.elapsedRealtime() - fix.elapsedMs in 0..10_000 && fix.accuracyMeters in 0.0..50.0) {
-                    "Wait for a fresh, accurate GPS fix and try again"
+                val fix = withTimeout(25_000) {
+                    locationUpdates(activity).firstUsableFix(SystemClock::elapsedRealtime)
                 }
                 stage = "geocode"
                 log.event("online.resolving_stops", mapOf("count" to route.waypoints.size + 1))
@@ -89,7 +93,7 @@ object NavigationProvider : NavigationBridge {
                 ready(true, "Route ready")
             } catch (_: TimeoutCancellationException) {
                 log.event("online.gps_timeout")
-                ready(false, "No fresh GPS fix. Move to an open area and try again.")
+                ready(false, "No recent location within 50 m accuracy after 25 seconds. Move near a window or outdoors and try again.")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -125,15 +129,44 @@ object NavigationProvider : NavigationBridge {
         return RoutePoint(matches.single().latitude, matches.single().longitude)
     }
 
-    private suspend fun currentLocation(context: Context): NavigationFix = suspendCancellableCoroutine { continuation ->
+    override suspend fun warmLocation(context: Context) {
+        if (ContextCompat.checkSelfPermission(context, ACCESS_FINE_LOCATION) != PERMISSION_GRANTED) return
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(15_000) {
+                locationUpdates(context).firstUsableFix(SystemClock::elapsedRealtime)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            (context.applicationContext as RideSyncApp).recorder.error("online.location_warmup", e)
+        }
+    }
+
+    private fun locationUpdates(context: Context): Flow<NavigationFix> = callbackFlow {
         require(ContextCompat.checkSelfPermission(context, ACCESS_FINE_LOCATION) == PERMISSION_GRANTED) { "Precise location permission is required" }
         val manager = context.getSystemService(LocationManager::class.java)
         require(manager.isProviderEnabled(LocationManager.GPS_PROVIDER)) { "Enable GPS location and try again" }
-        val signal = CancellationSignal()
-        continuation.invokeOnCancellation { signal.cancel() }
-        manager.getCurrentLocation(LocationManager.GPS_PROVIDER, signal, context.mainExecutor) { location ->
-            if (location == null) continuation.resumeWithException(IllegalStateException("No GPS fix available"))
-            else continuation.resumeWith(runCatching { location.navigationFix() })
+        val log = (context.applicationContext as RideSyncApp).recorder
+        val listener = LocationListener { location ->
+            val fix = runCatching { location.navigationFix() }.getOrNull() ?: return@LocationListener
+            log.event("online.fix_candidate", mapOf(
+                "source" to location.provider,
+                "fix_age_ms" to SystemClock.elapsedRealtime() - fix.elapsedMs,
+                "accuracy_m" to fix.accuracyMeters.takeIf { it.isFinite() }
+            ))
+            trySend(fix)
+        }
+        val providers = listOf(LocationManager.GPS_PROVIDER, LocationManager.FUSED_PROVIDER)
+            .filter { manager.isProviderEnabled(it) }
+        providers.mapNotNull { manager.getLastKnownLocation(it) }
+            .sortedByDescending { it.elapsedRealtimeNanos }.forEach { listener.onLocationChanged(it) }
+        try {
+            providers.forEach {
+                manager.requestLocationUpdates(it, 1000L, 0f, listener, Looper.getMainLooper())
+            }
+            awaitClose()
+        } finally {
+            manager.removeUpdates(listener)
         }
     }
 
@@ -174,7 +207,10 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
     private var onFrame: ((Bitmap) -> Unit)? = null
     private var onFailure: ((Throwable) -> Unit)? = null
     private val listener = LocationListener { location ->
-        if (!closed) runCatching { update(location.navigationFix()) }.onFailure {
+        if (!closed) runCatching {
+            val fix = location.navigationFix()
+            if (fix.elapsedMs > goodFix.elapsedMs) update(fix)
+        }.onFailure {
             issue = FixState.INACCURATE
             log.error("location.invalid", it)
         }
@@ -200,6 +236,9 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
                 throw SecurityException("Precise location permission is required")
             }
             locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
+            if (locationManager.isProviderEnabled(LocationManager.FUSED_PROVIDER)) {
+                locationManager.requestLocationUpdates(LocationManager.FUSED_PROVIDER, 1000, 0f, listener, Looper.getMainLooper())
+            }
             update(goodFix)
             handler.post(tick)
         } catch (e: Exception) {

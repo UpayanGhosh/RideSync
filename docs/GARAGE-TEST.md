@@ -1,6 +1,6 @@
 # Prototype 1 garage test
 
-Current build: online open-source navigation. Use **RideSync Test** for version 0.3.3 installed alongside the older app. Enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
+Current build: online open-source navigation. Use **RideSync Test** for version 0.3.4 installed alongside the older app. Enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
 
 Use a parked motorcycle for initial interaction tests. No firmware, ECU or motorcycle-control operation is performed by this prototype.
 
@@ -30,7 +30,7 @@ If only loading dots or no image appears, mark the time and export logs. A dash 
 ## 3. Test online navigation
 
 1. In Google Maps, select a nearby destination, Share, and choose **RideSync Test**. Confirm the destination/coordinates and available stops in text. No map is shown on the phone.
-2. Tap **Use destination → Check route on phone** and grant precise location permission. If an alternate road endpoint is offered, check it before accepting. GPS and an internet connection are required. Use a coordinate share if the name-only destination is ambiguous.
+2. Tap **Check route on phone** directly on the confirmation screen and grant precise location permission. If an alternate road endpoint is offered, check it before accepting. GPS and an internet connection are required. Use a coordinate share if the name-only destination is ambiguous.
 3. Stop the phone check, then tap **Navigate on bike**. Confirm that the map covers the whole route, the green destination pin is correct and the selected roads are appropriate/legal for the motorcycle.
 4. Observe the actual TFT map, OpenStreetMap attribution and turn readability before testing phone lock.
 5. Check that new map tiles load over mobile data while connected to dash Wi-Fi. With the motorcycle parked, interrupt only internet access and verify that the active route still renders with an explicit notice if visible tiles are missing. Restore internet and check that tiles return. Test dash Wi-Fi interruption separately. Save a ZIP for each attempt.

@@ -27,6 +27,7 @@ import androidx.core.content.FileProvider
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.withResumed
 import app.ridesync.core.*
 import app.ridesync.navigation.NavigationProvider
@@ -279,14 +280,31 @@ class MainActivity:ComponentActivity() {
             }
             Text("${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp,letterSpacing=1.sp)
         }
-        if(preview && result!=null) AlertDialog(onDismissRequest={preview=false},title={Text("Confirm destination")},text={
+        if(preview && result!=null) {
+            LaunchedEffect(result) {
+                lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                    NavigationProvider.warmLocation(this@MainActivity)
+                }
+            }
+            val toBike = !dashName.isNullOrBlank()
+            AlertDialog(onDismissRequest={preview=false},title={Text("Confirm destination")},text={
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 Text(result!!.destination.display)
                 result!!.destination.latitude?.let { latitude -> Text("$latitude, ${result!!.destination.longitude}",fontSize=13.sp) }
                 Text("${result!!.waypoints.size} intermediate stops")
-                Text("Navigation starts at your current position. Shared links may not preserve Google's chosen roads. RideSync calculates a new route.",fontSize=13.sp)
+                Text("RideSync calculates a motorcycle route from your location. Roads may differ from Google Maps.",fontSize=13.sp)
+                if(!toBike) Text("No bike connected. Check the route on this phone without sending it to a display.",fontSize=13.sp)
             }
-        },confirmButton={TextButton(onClick={confirmed=true;preview=false}) {Text("Use destination")}},dismissButton={TextButton(onClick={preview=false}) {Text("Cancel")}})
+            },confirmButton={TextButton(onClick={
+                confirmed=true
+                preview=false
+                if(BuildConfig.FLAVOR=="online") startRide(if(toBike) OutputTarget.TRIPPER else OutputTarget.SIMULATOR)
+            }) {Text(when {
+                BuildConfig.FLAVOR!="online" -> "Use destination"
+                toBike -> "Navigate on bike"
+                else -> "Check route on phone"
+            })}},dismissButton={TextButton(onClick={preview=false}) {Text("Cancel")}})
+        }
     }
     @Composable private fun Diagnostics(session:SessionState) {
         val lines by app.recorder.lines.collectAsStateWithLifecycle()
