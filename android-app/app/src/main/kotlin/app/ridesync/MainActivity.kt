@@ -41,6 +41,20 @@ private val Background=Color(0xff101418)
 private val Accent=Color(0xff72d5e6)
 private val Muted=Color(0xffa5b2ba)
 
+internal fun Intent.sharedLocation(): String? = when (action) {
+    Intent.ACTION_SEND -> {
+        val text = getCharSequenceExtra(Intent.EXTRA_TEXT)
+        val clip = clipData
+        val value = if (!text.isNullOrBlank()) text else if (clip?.itemCount == 1) {
+            val item = clip.getItemAt(0)
+            item.text ?: item.uri?.toString()
+        } else null
+        value?.take(16_385)?.toString()
+    }
+    Intent.ACTION_VIEW -> dataString?.take(16_385)
+    else -> null
+}
+
 class MainActivity:ComponentActivity() {
     private val app get()=application as RideSyncApp
     private val shared=MutableStateFlow("")
@@ -90,8 +104,8 @@ class MainActivity:ComponentActivity() {
     }
     override fun onNewIntent(intent:Intent) { super.onNewIntent(intent);setIntent(intent);receive(intent) }
     private fun receive(intent:Intent?) {
-        val value=when(intent?.action) { Intent.ACTION_SEND -> intent.getStringExtra(Intent.EXTRA_TEXT);Intent.ACTION_VIEW -> intent.dataString;else -> null }
-        if(!value.isNullOrBlank()) shared.value=value.take(16385)
+        val value=intent?.sharedLocation()
+        if(!value.isNullOrBlank()) shared.value=value
     }
     private fun withSessionPermissions(real:Boolean,navigation:Boolean,ready:()->Unit) {
         val required=mutableListOf<String>()
@@ -131,7 +145,7 @@ class MainActivity:ComponentActivity() {
         val scope=rememberCoroutineScope()
         fun parse(text:String) {
             if(busy) return
-            busy=true;confirmed=false
+            busy=true;confirmed=false;preview=false;result=null
             scope.launch {
                 try {
                     var parsed=MapsImport.parse(text)

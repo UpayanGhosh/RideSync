@@ -42,7 +42,21 @@ internal class OnlineMaps(
     private val routingLock = Mutex()
     private var nextRouteTime = 0L
 
-    suspend fun route(stops: List<RoutePoint>): OfflineRoute = routingLock.withLock {
+    suspend fun route(
+        stops: List<RoutePoint>,
+        confirmApproach: (suspend (RoutePoint, Double) -> Boolean)? = null
+    ): OfflineRoute {
+        val route = requestRoute(stops, confirmApproach != null)
+        val endpoint = route.points.last()
+        val gap = distanceMeters(endpoint, stops.last())
+        if (gap <= 75) return route
+        require(confirmApproach != null && confirmApproach(endpoint, gap)) {
+            "Navigation cancelled. Choose a road entrance or another destination."
+        }
+        return route.copy(stops = stops.dropLast(1) + endpoint)
+    }
+
+    private suspend fun requestRoute(stops: List<RoutePoint>, reviewApproach: Boolean): OfflineRoute = routingLock.withLock {
         require(stops.size in 2..11) { "A route needs an origin, destination and at most nine stops" }
         delay((nextRouteTime - SystemClock.elapsedRealtime()).coerceAtLeast(0))
         nextRouteTime = SystemClock.elapsedRealtime() + 2_000
@@ -52,7 +66,7 @@ internal class OnlineMaps(
         val body = JSONObject().put("locations", locations).put("costing", "motorcycle")
             .put("shape_format", "polyline6").toString().toRequestBody("application/json".toMediaType())
         val request = request(routeUrl).header("X-Client-Id", "app.ridesync.prototype").post(body).build()
-        fetch(request, 8 * 1024 * 1024) { decodeRoute(it.decodeToString(), stops) }
+        fetch(request, 8 * 1024 * 1024) { decodeRoute(it.decodeToString(), stops, reviewApproach) }
     }
 
     suspend fun tile(tile: MapTile): Bitmap {
@@ -99,7 +113,7 @@ internal class OnlineMaps(
     }
 }
 
-internal fun decodeRoute(response: String, stops: List<RoutePoint>): OfflineRoute {
+internal fun decodeRoute(response: String, stops: List<RoutePoint>, reviewApproach: Boolean = false): OfflineRoute {
     val trip = JSONObject(response).getJSONObject("trip")
     require(trip.getInt("status") == 0) { "Routing service could not calculate a route" }
     val legs = trip.getJSONArray("legs")
@@ -110,8 +124,15 @@ internal fun decodeRoute(response: String, stops: List<RoutePoint>): OfflineRout
         val leg = legs.getJSONObject(index)
         val shape = decodeShape(leg.getString("shape"))
         require(shape.size >= 2 && points.size + shape.size <= 100_000) { "Routing service returned an invalid route size" }
-        require(distanceMeters(shape.first(), stops[index]) <= 75 && distanceMeters(shape.last(), stops[index + 1]) <= 75) {
-            "A route stop is more than 75 m from a routable road"
+        require(distanceMeters(shape.first(), stops[index]) <= 75) {
+            if (index == 0) "GPS position is over 75 m from the route. Try again near a road."
+            else "Waypoint $index is over 75 m from the route. Choose a road entrance."
+        }
+        val finalStop = index == legs.length() - 1
+        val limit = if (finalStop && reviewApproach) 500 else 75
+        require(distanceMeters(shape.last(), stops[index + 1]) <= limit) {
+            if (finalStop) "Destination is over $limit m from the route. Share a pin at a road entrance."
+            else "Waypoint ${index + 1} is over 75 m from the route. Choose a road entrance."
         }
         val offset = points.size
         points.addAll(shape)

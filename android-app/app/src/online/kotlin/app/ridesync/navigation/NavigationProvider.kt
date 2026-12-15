@@ -2,6 +2,7 @@ package app.ridesync.navigation
 
 import android.Manifest.permission.ACCESS_FINE_LOCATION
 import android.app.Activity
+import android.app.AlertDialog
 import android.content.Context
 import android.content.pm.PackageManager.PERMISSION_GRANTED
 import android.graphics.Bitmap
@@ -66,7 +67,9 @@ object NavigationProvider : NavigationBridge {
                     listOf(fix.point) + (route.waypoints + route.destination).map { resolvePlace(activity, it) }
                 }
                 val services = maps ?: OnlineMaps.create(activity.applicationContext).also { maps = it }
-                val calculated = services.route(stops)
+                val calculated = services.route(stops) { endpoint, gap ->
+                    confirmApproach(activity, endpoint, gap)
+                }
                 ensureActive()
                 prepared = PreparedNavigation(calculated, fix)
                 ready(true, "Route ready")
@@ -82,6 +85,19 @@ object NavigationProvider : NavigationBridge {
             }
         }
     }
+
+    private suspend fun confirmApproach(activity: Activity, endpoint: RoutePoint, gap: Double): Boolean =
+        suspendCancellableCoroutine { continuation ->
+            val coordinates = String.format(Locale.US, "%.6f, %.6f", endpoint.latitude, endpoint.longitude)
+            val dialog = AlertDialog.Builder(activity)
+                .setTitle("Stop at the road instead?")
+                .setMessage("The motorcycle route ends ${kotlin.math.ceil(gap).toInt()} m in a straight line from your pin, at $coordinates. This may not be an entrance. Check access before riding.")
+                .setPositiveButton("Use road endpoint") { _, _ -> continuation.resume(true) }
+                .setNegativeButton("Cancel") { _, _ -> continuation.resume(false) }
+                .setOnCancelListener { continuation.resume(false) }
+                .show()
+            continuation.invokeOnCancellation { activity.runOnUiThread { dialog.dismiss() } }
+        }
 
     @Suppress("DEPRECATION")
     private fun resolvePlace(context: Context, place: Place): RoutePoint {

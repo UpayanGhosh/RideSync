@@ -11,6 +11,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.dnsoverhttps.DnsOverHttps
 import java.io.IOException
+import java.net.InetAddress
 import java.net.URI
 import java.util.concurrent.TimeUnit
 
@@ -21,7 +22,11 @@ object ShortLinkResolver {
             .callTimeout(12,TimeUnit.SECONDS).build()
     }
     private val secureDnsClient by lazy {
-        val dns=DnsOverHttps.Builder().client(client).url("https://dns.google/dns-query".toHttpUrl()).build()
+        // The same broken system resolver can also prevent lookup of dns.google.
+        val dns=DnsOverHttps.Builder().client(client).url("https://dns.google/dns-query".toHttpUrl())
+            .bootstrapDnsHosts(listOf("8.8.8.8", "2001:4860:4860::8888", "8.8.4.4", "2001:4860:4860::8844")
+                .map { InetAddress.getByName(it) })
+            .build()
         client.newBuilder().dns(dns).build()
     }
 
@@ -44,14 +49,23 @@ object ShortLinkResolver {
                     // Retry DNS over HTTPS without changing the URL, SNI or certificate checks.
                     request(current,true)
                 }
+                catch (e: NoRedirect) {
+                    // Retry a landing page once. Never retry throttling or an expired link.
+                    if (e.code != 200) throw e
+                    ensureActive()
+                    request(current,true)
+                }
                 require(location.length<=16_384)
-                current=current.resolve(location)
+                current=current.resolve(location.replace("|", "%7C"))
             }
             ImportResult.Unsupported("Too many redirects; share the full link or enter coordinates")
         } catch(e: CancellationException) { throw e }
+        catch (e: NoRedirect) { ImportResult.Unsupported("Google Maps returned HTTP ${e.code} without a destination. Share a fresh place link or enter coordinates.") }
         catch (_: IOException) { ImportResult.Unsupported("Could not reach Google Maps. Check your internet connection or try another network, then retry the shared link.") }
         catch (_: Exception) { ImportResult.Unsupported("Could not resolve this Google Maps short link. Share a full directions link or enter coordinates.") }
     }
+
+    private class NoRedirect(val code: Int) : Exception()
 
     private fun redirect(uri: URI, secureDns: Boolean): String {
         return redirect(uri,if(secureDns) secureDnsClient else client)
@@ -60,8 +74,8 @@ object ShortLinkResolver {
     internal fun redirect(uri: URI, http: OkHttpClient): String {
         val request=Request.Builder().url(uri.toString()).header("User-Agent","RideSync/0.1").build()
         return http.newCall(request).execute().use { response ->
-            require(response.code in setOf(301,302,303,307,308)) { "Short link did not provide a supported redirect" }
-            response.header("Location") ?: error("Missing redirect")
+            if (response.code !in setOf(301,302,303,307,308)) throw NoRedirect(response.code)
+            response.header("Location") ?: throw NoRedirect(response.code)
         }
     }
 }

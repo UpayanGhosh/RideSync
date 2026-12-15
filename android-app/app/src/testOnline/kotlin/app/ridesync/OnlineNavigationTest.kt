@@ -100,6 +100,44 @@ class OnlineNavigationTest {
         assertThrows(IllegalArgumentException::class.java) { decodeRoute(malformed.toString(), stops) }
     }
 
+    @Test fun approachReviewAcceptsRoadEndpointAndRejectionCancels() = runBlocking {
+        val roadEnd = RoutePoint(52.5284, 13.3977)
+        server.enqueue(MockResponse(body = response(listOf(listOf(origin, roadEnd)))))
+        var reviewedGap = 0.0
+        val accepted = maps.route(listOf(origin, destination)) { endpoint, gap ->
+            assertEquals(roadEnd, endpoint)
+            reviewedGap = gap
+            true
+        }
+        assertEquals(roadEnd, accepted.stops.last())
+        assertTrue(reviewedGap in 75.0..500.0)
+
+        server.enqueue(MockResponse(body = response(listOf(listOf(origin, roadEnd)))))
+        val failure = runCatching { maps.route(listOf(origin, destination)) { _, _ -> false } }.exceptionOrNull()
+        assertTrue(failure is IllegalArgumentException)
+    }
+
+    @Test fun decodeReviewAllowsApproachUpTo500mButKeepsOriginAndWaypointsStrict() {
+        val roadEnd = RoutePoint(52.5284, 13.3977)
+        val payload = response(listOf(listOf(origin, roadEnd)))
+        repeat(1_000) {
+            assertThrows(IllegalArgumentException::class.java) { decodeRoute(payload, listOf(origin, destination)) }
+            assertEquals(roadEnd, decodeRoute(payload, listOf(origin, destination), reviewApproach = true).points.last())
+        }
+        val farEnd = RoutePoint(52.5234, 13.3977)
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeRoute(response(listOf(listOf(origin, farEnd))), listOf(origin, destination), reviewApproach = true)
+        }
+        val wrongOrigin = RoutePoint(origin.latitude + 0.001, origin.longitude)
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeRoute(response(listOf(listOf(wrongOrigin, roadEnd))), listOf(origin, destination), reviewApproach = true)
+        }
+        val other = RoutePoint(52.520, 13.394)
+        assertThrows(IllegalArgumentException::class.java) {
+            decodeRoute(response(listOf(listOf(origin, other), listOf(other, roadEnd))), listOf(origin, waypoint, destination), true)
+        }
+    }
+
     @Test fun tileRequestsIdentifyAppAndUseHttpCache() = runBlocking {
         server.enqueue(tileResponse())
         repeat(2) {

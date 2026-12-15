@@ -29,6 +29,19 @@ class ShortLinkResolverTest {
 
     @Before fun initializeHttp() { OkHttp.initialize(RuntimeEnvironment.getApplication()) }
 
+    @Test fun androidSharesAcceptStyledTextAndSingleClipWithoutReadingContentProviders() {
+        val share = android.content.Intent(android.content.Intent.ACTION_SEND)
+        share.clipData = android.content.ClipData.newPlainText("Maps", short)
+        assertEquals(short, share.sharedLocation())
+        share.putExtra(android.content.Intent.EXTRA_TEXT, android.text.SpannableString(directions) as CharSequence)
+        assertEquals(directions, share.sharedLocation())
+        share.removeExtra(android.content.Intent.EXTRA_TEXT)
+        share.clipData = android.content.ClipData.newRawUri("Maps", android.net.Uri.parse(short))
+        assertEquals(short, share.sharedLocation())
+        share.clipData!!.addItem(android.content.ClipData.Item("second"))
+        assertNull(share.sharedLocation())
+    }
+
     @Test fun redirectImportsDestinationAndWaypoints() = runBlocking {
         var attempts=0
         val result=ShortLinkResolver.resolve(short) { _,secureDns ->

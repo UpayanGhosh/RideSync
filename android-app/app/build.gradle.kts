@@ -4,10 +4,11 @@ android {
     compileSdk { version = release(37) { minorApiLevel = 0 } }
     defaultConfig {
         applicationId = "app.ridesync.prototype"
+        manifestPlaceholders["rideLabel"] = "RideSync"
         minSdk = 31
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.3.2-online-prototype"
+        versionCode = 8
+        versionName = "0.3.3-online-prototype"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "navigation"
@@ -20,6 +21,10 @@ android {
         }
         create("online") {
             dimension = "navigation"
+            if (providers.gradleProperty("ridesyncSideBySide").orNull == "true") {
+                applicationIdSuffix = ".trial"
+                manifestPlaceholders["rideLabel"] = "RideSync Test"
+            }
             val routeUrl = providers.gradleProperty("ridesyncRouteUrl").orElse("https://valhalla1.openstreetmap.de/route").get()
             require(routeUrl.startsWith("https://") && routeUrl.none { it in "\"\\\r\n" })
             buildConfigField("String", "ROUTE_URL", "\"$routeUrl\"")

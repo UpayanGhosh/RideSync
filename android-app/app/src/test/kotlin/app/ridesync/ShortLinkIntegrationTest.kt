@@ -110,10 +110,29 @@ class ShortLinkIntegrationTest {
         assertEquals(0,server.requestCount)
     }
 
+    @Test fun landingPageRetriesOnceWithoutParsingHtml() = runBlocking {
+        server.enqueue(MockResponse(body = "<a href='https://evil.example'>Continue</a>"))
+        enqueue(directions + "|25%2C87")
+        val route = (resolve() as ImportResult.Ready).route
+        assertEquals(2, route.waypoints.size)
+        assertEquals(2, server.requestCount)
+        repeat(2) { server.enqueue(MockResponse(body = "No redirect")) }
+        assertTrue((resolve() as ImportResult.Unsupported).reason.contains("HTTP 200"))
+        assertEquals(4, server.requestCount)
+    }
+
     @Test fun missingRedirectIsRejected() = runBlocking {
         server.enqueue(MockResponse.Builder().code(302).build())
         assertTrue(resolve() is ImportResult.Unsupported)
         assertEquals(1,server.requestCount)
+    }
+
+    @Test fun expiredAndThrottledLinksDoNotRetry() = runBlocking {
+        for (code in listOf(404, 410, 429)) {
+            server.enqueue(MockResponse(code = code))
+            assertTrue((resolve() as ImportResult.Unsupported).reason.contains("HTTP $code"))
+        }
+        assertEquals(3, server.requestCount)
     }
 
     @Test fun stressConcurrentHttpsImportsCompleteWithoutLosingStops() = runBlocking {
