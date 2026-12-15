@@ -20,4 +20,5 @@ interface IDashHelper {
     void key(int code) = 12;
     boolean mapsOwnsDisplay() = 13;
     boolean resumeMaps() = 14;
+    String startNavigation(int displayId, String destination) = 15;
 }

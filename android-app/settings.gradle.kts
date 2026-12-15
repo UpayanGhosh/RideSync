@@ -4,4 +4,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "RideSync"
-include(":app", ":core", ":brouter", ":routing-fixtures")
+include(":app", ":core")

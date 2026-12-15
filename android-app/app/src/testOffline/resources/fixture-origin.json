@@ -1,7 +1,0 @@
-{
-  "repository": "https://github.com/mapsforge/mapsforge",
-  "commit": "be7b3786b47c6c015988b429639ad515caafaba1",
-  "path": "mapsforge-map-reader/src/test/resources/with_data/output.map",
-  "sha256": "63fce6449bb400841b0bdc2b16137dd8b77c2cf7eed8c4c5d41393f752a30dae",
-  "test_only": true
-}

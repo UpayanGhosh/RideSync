@@ -34,6 +34,7 @@ class RideService:Service() {
     private var failure=false
     private var started=false
     private var paired=false
+    private var requestedDestination:String?=null
     private var connectedBssid:String?=null
     private var connectionAttempt=1
     private var retiredPackets=0L
@@ -100,7 +101,8 @@ class RideService:Service() {
             val ssid=intent.getStringExtra("ssid")
             val password=if(pairing) TRIPPER_FACTORY_PASSPHRASE else intent.getStringExtra("password").orEmpty()
             // Remove credentials immediately; never persist or include the Intent in diagnostics.
-            intent.removeExtra("password");intent.removeExtra("ssid")
+            requestedDestination=intent.getStringExtra("destination")
+            intent.removeExtra("password");intent.removeExtra("ssid");intent.removeExtra("destination")
             scope.launch {
                 try {
                     when {
@@ -287,7 +289,7 @@ class RideService:Service() {
         }
     }
     private fun startRenderer(selected:SceneSource) {
-        source=if(selected==SceneSource.DEMO) DemoScene() else NavigationProvider.renderer(this)
+        source=if(selected==SceneSource.DEMO) DemoScene() else NavigationProvider.renderer(this, requestedDestination)
         if(source is SurfaceFrameSource) return
         source!!.start({ bitmap ->
             if(!finished) {
