@@ -24,7 +24,7 @@ No screenshots, map frames, exact rider coordinates, shared URLs, SSIDs, BSSIDs,
 
 ## Bound and export
 
-Logs use app-private storage with approximately 1 MiB per file and at most eight files. Files rotate by size or one-day age; old rotated files are pruned on rotation/start. This is bounded troubleshooting storage, not a permanent location history. The recent-events UI holds only the last 80 entries. No app data/log backup or device transfer is enabled.
+Logs use app-private storage with approximately 1 MiB per file and at most eight files. Files rotate by size or one-day age; the oldest files are pruned on rotation/start when over the count limit or older than seven days. Save the ZIP promptly after each garage test. Opening the app repeatedly can rotate older evidence out. This is bounded troubleshooting storage, not a permanent location history. The recent-events UI holds only the last 80 entries. No app data/log backup or device transfer is enabled.
 
 Open **Diagnostics**, then:
 

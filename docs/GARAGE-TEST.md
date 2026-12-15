@@ -1,6 +1,6 @@
 # Prototype 1 garage test
 
-Current build: online open-source navigation. Install `ridesync-online.apk` and enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
+Current build: online open-source navigation. Use **RideSync Test** for version 0.3.3 installed alongside the older app. Enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
 
 Use a parked motorcycle for initial interaction tests. No firmware, ECU or motorcycle-control operation is performed by this prototype.
 
@@ -8,20 +8,20 @@ Use a parked motorcycle for initial interaction tests. No firmware, ECU or motor
 
 Before starting a display session, run the Android share-import checks in [MAPS-IMPORT-FIX.md](MAPS-IMPORT-FIX.md). Confirm the intended destination and every supported intermediate stop. Successful link resolution alone does not verify map or positioning accuracy.
 
-1. Install `ridesync-online.apk` on an Android 12+ phone.
-2. Keep **Local test** and **Test pattern** selected. Start the display test.
+1. Open RideSync Test on Android 12 or newer.
+2. Choose **Diagnostics → Test phone encoder**.
 3. Check that encoded-frame counters increase. This mode does not show Google maps or send video to a bike.
 4. Lock the phone for 60 seconds; unlock and inspect counters. Open Diagnostics and mark an issue if the session stopped or stalled.
 5. Stop, save the diagnostic ZIP, and retain it as the baseline.
 
-If this fails, fix phone/encoder/foreground execution before testing the bike. The three instrumented tests can additionally be run from Android Studio or `./gradlew :app:connectedDemoDebugAndroidTest` with the phone attached. They cover real Android ZIP creation, sensitive-field rejection and EGL/MediaCodec AVC/RTP production. All three passed on a Samsung SM-S928B running Android 17 / API 37. This does not verify the Google renderer, screen-off service continuity or actual TFT reception.
+If this fails, fix phone/encoder/foreground execution before testing the bike. The instrumented tests can additionally be run from Android Studio or `./gradlew -PridesyncSideBySide=true :app:connectedOnlineDebugAndroidTest` with the phone attached. They cover real Android ZIP creation, sensitive-field rejection and EGL/MediaCodec AVC/RTP production. All three passed on a Samsung SM-S928B running Android 17 / API 37. This does not verify the Google renderer, screen-off service continuity or actual TFT reception.
 
 ## 2. Test the actual TFT with an independent pattern
 
 1. With the motorcycle parked and ignition on, open the Tripper Dash's phone setup. Royal Enfield documents holding the joystick to the right for about three seconds to display the pairing code. Use Digital mode for full map projection. [Royal Enfield pairing guide](https://www.royalenfield.com/in/en/tripper-dash/)
-2. In RideSync, select **Tripper TFT** and tap **Pair dash**. Grant precise location and nearby Wi-Fi access if Android requests them. Choose the `RE_…` network that matches your dash in Android's Wi-Fi dialog.
-3. Wait for **Dash paired**. RideSync remembers the Wi-Fi name only after the dashboard accepts authentication. It uses the documented community factory Wi-Fi profile for discovery. Use **Enter Wi-Fi details manually** if the dash uses a different password. Use **Forget dash** to choose another bike. [OpenMotoDash interoperability instructions](https://github.com/OpenMotoDash/better-dash#quick-start)
-4. Select **Test pattern** and tap **Start display test**. Android may ask to approve Wi-Fi again. Record the visible phone phase and what the TFT displays. Authentication and packet counts cannot confirm display success.
+2. In RideSync, tap **Connect my bike**. Grant precise location and nearby Wi-Fi access if Android requests them. Choose the `RE_…` network that matches your dash in Android's Wi-Fi dialog.
+3. Wait for **Saved bike**. Pairing disconnects after authentication. **Navigate on bike** reconnects when you start a route. RideSync remembers the Wi-Fi name only after the dashboard accepts authentication. It uses the documented community factory Wi-Fi profile for discovery. Use **Diagnostics → Manual bike Wi-Fi setup** if the dash uses a different password. Use **Diagnostics → Forget saved bike** to choose another bike. [OpenMotoDash interoperability instructions](https://github.com/OpenMotoDash/better-dash#quick-start)
+4. Tap **Diagnostics → Test bike display**. Android may ask to approve Wi-Fi again. Record the visible phone phase and what the TFT displays. Authentication and packet counts cannot confirm display success.
 5. If the pattern appears, note the time, lock the phone for 60 seconds, then unlock. Record whether the pattern kept moving, froze, disappeared or displayed native overlays.
 6. Stop. Confirm projection ends cleanly. Save the diagnostic ZIP. Repeat after reopening RideSync to verify the saved dash works without re-entering details.
 
@@ -29,9 +29,9 @@ If only loading dots or no image appears, mark the time and export logs. A dash 
 
 ## 3. Test online navigation
 
-1. In Google Maps, select a nearby destination, Share, and choose RideSync. Confirm the destination/coordinates and available stops in text. No map is shown on the phone.
-2. Choose **Navigation**, grant precise location permission and prepare a route. GPS and an internet connection are required. Use a coordinate share if the name-only destination is ambiguous.
-3. Repeat the local test first, then Tripper output. Confirm that the map covers the whole route, the green destination pin is correct and the selected roads are appropriate/legal for the motorcycle.
+1. In Google Maps, select a nearby destination, Share, and choose **RideSync Test**. Confirm the destination/coordinates and available stops in text. No map is shown on the phone.
+2. Tap **Use destination → Check route on phone** and grant precise location permission. If an alternate road endpoint is offered, check it before accepting. GPS and an internet connection are required. Use a coordinate share if the name-only destination is ambiguous.
+3. Stop the phone check, then tap **Navigate on bike**. Confirm that the map covers the whole route, the green destination pin is correct and the selected roads are appropriate/legal for the motorcycle.
 4. Observe the actual TFT map, OpenStreetMap attribution and turn readability before testing phone lock.
 5. Check that new map tiles load over mobile data while connected to dash Wi-Fi. With the motorcycle parked, interrupt only internet access and verify that the active route still renders with an explicit notice if visible tiles are missing. Restore internet and check that tiles return. Test dash Wi-Fi interruption separately. Save a ZIP for each attempt.
 

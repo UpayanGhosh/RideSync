@@ -12,6 +12,16 @@ The app imports supported Google Maps/geo destinations, tracks the active route 
 - [Official-app evidence and remaining reliability gates](docs/RELIABILITY.md)
 - [Saved development-phone reconnection](docs/PHONE-CONNECTION.md)
 
+## RideSync Test on Windows
+
+To keep a previous build installed, run the following from `android-app` with a Windows Android SDK and JDK 17. The test package has its own pairing and logs. Use the same local debug key for subsequent updates. Never commit the key.
+
+```powershell
+.\gradlew.bat -PridesyncSideBySide=true :app:assembleOnlineDebug :app:assembleOnlineDebugAndroidTest :app:testOnlineDebugUnitTest :core:testDebugUnitTest :app:lintOnlineDebug
+```
+
+See [0.3.3 acceptance checks](docs/TEST-0.3.3.md) and the [garage procedure](docs/GARAGE-TEST.md).
+
 ## Build
 
 Android 12 / API 31 minimum; target 36, compile SDK 37.0. This workspace's pinned toolchain uses JDK 21, Gradle 9.6.0 and AGP 9.4.1.
