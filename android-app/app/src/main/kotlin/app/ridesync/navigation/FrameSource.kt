@@ -11,6 +11,8 @@ interface FrameSource : AutoCloseable {
     override fun close()
 }
 interface NavigationBridge {
+    @androidx.compose.runtime.Composable
+    fun LiveMap(onStop: () -> Unit, onDiagnostics: () -> Unit) {}
     val available: Boolean
     suspend fun warmLocation(context: Context) {}
     fun prepare(activity: Activity, route: ImportedRoute, ready: (Boolean, String) -> Unit)

@@ -50,6 +50,7 @@ import java.util.Locale
 import kotlin.coroutines.resume
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.first
 
@@ -76,6 +77,12 @@ internal fun lookupChoices(query: String, search: (String) -> List<AddressChoice
 private data class PreparedNavigation(val route: OfflineRoute, val origin: NavigationFix)
 
 object NavigationProvider : NavigationBridge {
+    private val guidance = MutableStateFlow<PhoneGuidance?>(null)
+
+    @androidx.compose.runtime.Composable
+    override fun LiveMap(onStop: () -> Unit, onDiagnostics: () -> Unit) {
+        PhoneNavigation(guidance, onStop, onDiagnostics)
+    }
     override val available = true
     private var preparation: Job? = null
     private var prepared: PreparedNavigation? = null
@@ -227,11 +234,12 @@ object NavigationProvider : NavigationBridge {
         }
     }
 
-    override fun renderer(context: Context): FrameSource = OnlineScene(context, checkNotNull(prepared), checkNotNull(maps))
+    override fun renderer(context: Context): FrameSource = OnlineScene(context, checkNotNull(prepared), checkNotNull(maps), guidance)
 
     override fun stop() {
         preparation?.cancel()
         preparation = null
+        guidance.value = null
         prepared = null
     }
 }
@@ -239,7 +247,8 @@ object NavigationProvider : NavigationBridge {
 private fun Location.navigationFix() = NavigationFix(RoutePoint(latitude, longitude), if (hasAccuracy()) accuracy.toDouble() else Double.NaN, elapsedRealtimeNanos / 1_000_000)
 
 /** The foreground service owns this renderer, location listener and route for the whole ride. */
-private class OnlineScene(private val context: Context, prepared: PreparedNavigation, private val maps: OnlineMaps) : FrameSource {
+private class OnlineScene(private val context: Context, prepared: PreparedNavigation, private val maps: OnlineMaps,
+    private val guidance: MutableStateFlow<PhoneGuidance?>) : FrameSource {
     private val handler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val locationManager = context.getSystemService(LocationManager::class.java)
@@ -340,12 +349,14 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
         val remaining = if (progress.distanceRemaining < 1000) "${progress.distanceRemaining.toInt()} m"
             else "%.1f km".format(Locale.US, progress.distanceRemaining / 1000)
         val turn = progress.distanceToTurn?.let { "${it.toInt()} m to maneuver · " }.orEmpty()
-        caption(title, 270f, 59f, 16f)
-        caption(if (complete) "$turn$remaining remaining" else "Map tiles unavailable · $remaining left", 246f, 79f, 13f)
-        caption("© OpenStreetMap contributors", 182f, 271f, 12f)
+        guidance.value = PhoneGuidance(maps, goodFix.point, route, title, remaining, progress.distanceToTurn?.toInt(), state)
+        caption(title, 74f, 16f)
+        caption(if (complete) "$turn$remaining left" else "Map unavailable · $remaining left", 96f, 13f)
+        caption("© OpenStreetMap contributors", 246f, 12f)
     }
 
-    private fun caption(label: String, width: Float, y: Float, size: Float) {
+    private fun caption(label: String, y: Float, size: Float) {
+        val width = roundCaptionWidth(y, size)
         text.textSize = size
         val trimmed = TextUtils.ellipsize(label, text, width - 12f, TextUtils.TruncateAt.END).toString()
         val center = FRAME_WIDTH / 2f
@@ -392,6 +403,7 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
     override fun close() {
         if (closed) return
         closed = true
+        guidance.value = null
         handler.removeCallbacks(tick)
         scope.cancel()
         locationManager.removeUpdates(listener)
@@ -400,4 +412,12 @@ private class OnlineScene(private val context: Context, prepared: PreparedNaviga
         onFrame = null
         onFailure = null
     }
+}
+
+// Fill the full video frame. Keep text inside a centered circular crop with a small inset.
+internal fun roundCaptionWidth(baseline: Float, size: Float): Float {
+    val radius = FRAME_HEIGHT / 2f - 8f
+    val offset = maxOf(kotlin.math.abs(baseline - size - 2 - FRAME_HEIGHT / 2f),
+        kotlin.math.abs(baseline + 5 - FRAME_HEIGHT / 2f))
+    return 2f * kotlin.math.sqrt((radius * radius - offset * offset).coerceAtLeast(0f))
 }

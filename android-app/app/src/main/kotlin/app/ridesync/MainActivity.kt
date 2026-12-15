@@ -200,6 +200,14 @@ class MainActivity:ComponentActivity() {
             }
         }
         androidx.activity.compose.BackHandler(enabled=diagnostics) { diagnostics=false }
+        if (BuildConfig.FLAVOR == "online" && session.active && !diagnostics &&
+            session.source == SceneSource.NAVIGATION && session.phase in setOf(SessionPhase.STREAMING, SessionPhase.RECONNECTING)) {
+            NavigationProvider.LiveMap(
+                onStop = { startService(Intent(this, RideService::class.java).setAction(RideService.STOP)) },
+                onDiagnostics = { diagnostics=true }
+            )
+            return
+        }
         val scroll = rememberScrollState()
         LaunchedEffect(diagnostics, session.active) { scroll.scrollTo(0) }
         Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).verticalScroll(scroll).padding(horizontal=24.dp).padding(top=12.dp,bottom=24.dp),verticalArrangement=Arrangement.spacedBy(14.dp)) {
@@ -276,8 +284,8 @@ class MainActivity:ComponentActivity() {
                 }
                 if(NavigationProvider.available && confirmed && result!=null) {
                     if(!dashName.isNullOrBlank()) Button(onClick={startRide(OutputTarget.TRIPPER)},enabled=canStart,modifier=Modifier.fillMaxWidth()) { Text("Navigate on bike") }
-                    OutlinedButton(onClick={startRide(OutputTarget.SIMULATOR)},enabled=canStart,modifier=Modifier.fillMaxWidth()) { Text("Check route on phone") }
-                    Text("The phone check uses GPS and renders the map in the background. No bike needed.",color=Muted,fontSize=13.sp)
+                    OutlinedButton(onClick={startRide(OutputTarget.SIMULATOR)},enabled=canStart,modifier=Modifier.fillMaxWidth()) { Text("Navigate on phone") }
+                    Text("Phone navigation works without a bike. Choose Navigate on bike to use both screens.",color=Muted,fontSize=13.sp)
                 } else if(!NavigationProvider.available) Text("Open Diagnostics to test the display.",color=Muted)
             }
             Text("${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp,letterSpacing=1.sp)
@@ -297,7 +305,7 @@ class MainActivity:ComponentActivity() {
                 result!!.destination.latitude?.let { latitude -> Text("$latitude, ${result!!.destination.longitude}",fontSize=13.sp) }
                 Text("${result!!.waypoints.size} intermediate stops")
                 Text("RideSync calculates a motorcycle route from your location. Roads may differ from Google Maps.",fontSize=13.sp)
-                if(!toBike) Text("No bike connected. Check the route on this phone without sending it to a display.",fontSize=13.sp)
+                if(!toBike) Text("The live map will open on your phone.",fontSize=13.sp)
             }
             },confirmButton={TextButton(onClick={
                 confirmed=true
@@ -306,7 +314,7 @@ class MainActivity:ComponentActivity() {
             }) {Text(when {
                 BuildConfig.FLAVOR!="online" -> "Use destination"
                 toBike -> "Navigate on bike"
-                else -> "Check route on phone"
+                else -> "Navigate on phone"
             })}},dismissButton={TextButton(onClick={preview=false}) {Text("Cancel")}})
         }
     }

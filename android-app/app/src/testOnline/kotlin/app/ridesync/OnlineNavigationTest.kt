@@ -19,6 +19,7 @@ import app.ridesync.navigation.OnlineMapFrame
 import app.ridesync.navigation.OnlineMaps
 import app.ridesync.navigation.decodeRoute
 import app.ridesync.navigation.visibleTiles
+import app.ridesync.navigation.roundCaptionWidth
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -235,6 +236,28 @@ class OnlineNavigationTest {
         }
     }
 
+    @Test fun phoneZoomAndPortraitTilesAreIndependentOfTheDashboard() {
+        val original = visibleTiles(origin)
+        for (zoom in 13..18) {
+            val tiles = visibleTiles(origin, 470, 768, zoom)
+            assertTrue(tiles.size in 1..16)
+            assertTrue(tiles.all { it.tile.zoom == zoom })
+            assertTrue(tiles.minOf { it.top } <= 0 && tiles.maxOf { it.top } + 256 >= 767)
+            assertTrue(tiles.minOf { it.left } <= 0 && tiles.maxOf { it.left } + 256 >= 469)
+        }
+        assertEquals(original, visibleTiles(origin, 526, 300, 16))
+    }
+
+    @Test fun allCaptionCornersFitInsideRoundDisplayWithInset() {
+        for ((y,size) in listOf(74f to 16f, 96f to 13f, 246f to 12f)) {
+            val half = roundCaptionWidth(y,size) / 2
+            assertTrue(half >= 90f)
+            for (edge in listOf(y-size-2, y+5)) {
+                assertTrue(half*half + (edge-150)*(edge-150) <= 142f*142f + 0.01f)
+            }
+        }
+    }
+
     @Test fun stressLocalRouteDecodeAndMovingViewportBounds() {
         val points = List(4_000) { i -> RoutePoint(i * 0.000001, 1.0) }
         val stops = listOf(points.first(), points.last())
@@ -248,6 +271,9 @@ class OnlineNavigationTest {
             val latitude = if (i % 2 == 0) 85.0 else -85.0
             val longitude = if (i % 2 == 0) 180.0 - i * 0.000001 else -180.0 + i * 0.000001
             val tiles = visibleTiles(RoutePoint(latitude, longitude))
+            val zoom = 13 + i % 6
+            val phone = visibleTiles(RoutePoint(latitude, longitude), 470, 768, zoom)
+            assertTrue(phone.size in 1..16 && phone.all { it.tile.x in 0 until (1 shl zoom) })
             assertTrue(tiles.size in 1..12)
             assertTrue(tiles.all { it.tile.x in 0..65535 && it.tile.y in 0..65535 })
         }

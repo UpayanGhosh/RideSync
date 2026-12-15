@@ -32,7 +32,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 internal const val MAP_ZOOM = 16
-internal data class MapTile(val x: Int, val y: Int)
+internal data class MapTile(val x: Int, val y: Int, val zoom: Int = MAP_ZOOM)
 
 internal class OnlineMaps(
     private val http: OkHttpClient,
@@ -70,7 +70,7 @@ internal class OnlineMaps(
     }
 
     suspend fun tile(tile: MapTile): Bitmap {
-        val url = tilesUrl.newBuilder().addPathSegments("$MAP_ZOOM/${tile.x}/${tile.y}.png").build()
+        val url = tilesUrl.newBuilder().addPathSegments("${tile.zoom}/${tile.x}/${tile.y}.png").build()
         return fetch(request(url).build(), 256 * 1024) { data ->
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(data, 0, data.size, bounds)

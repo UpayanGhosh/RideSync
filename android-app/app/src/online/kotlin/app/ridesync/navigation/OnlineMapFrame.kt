@@ -19,39 +19,45 @@ import kotlin.math.tan
 import kotlin.math.cos
 
 private const val TILE_SIZE = 256
-private const val TILE_COUNT = 1 shl MAP_ZOOM
-private const val WORLD_SIZE = TILE_SIZE * TILE_COUNT.toDouble()
 internal const val FRAME_WIDTH = 526
 internal const val FRAME_HEIGHT = 300
 
 private data class MapPixel(val x: Double, val y: Double)
 internal data class VisibleTile(val tile: MapTile, val left: Float, val top: Float)
 
-private fun project(point: RoutePoint): MapPixel {
+private fun project(point: RoutePoint, zoom: Int): MapPixel {
+    val worldSize = TILE_SIZE * (1 shl zoom).toDouble()
     val radians = Math.toRadians(point.latitude.coerceIn(-85.05112878, 85.05112878))
     return MapPixel(
-        (point.longitude + 180) / 360 * WORLD_SIZE,
-        (1 - ln(tan(radians) + 1 / cos(radians)) / Math.PI) / 2 * WORLD_SIZE
+        (point.longitude + 180) / 360 * worldSize,
+        (1 - ln(tan(radians) + 1 / cos(radians)) / Math.PI) / 2 * worldSize
     )
 }
 
-internal fun visibleTiles(center: RoutePoint): List<VisibleTile> {
-    val world = project(center)
-    val left = world.x - FRAME_WIDTH / 2.0
-    val top = world.y - FRAME_HEIGHT / 2.0
+internal fun visibleTiles(center: RoutePoint, width: Int = FRAME_WIDTH, height: Int = FRAME_HEIGHT, zoom: Int = MAP_ZOOM): List<VisibleTile> {
+    val world = project(center, zoom)
+    val count = 1 shl zoom
+    val left = world.x - width / 2.0
+    val top = world.y - height / 2.0
     val firstX = floor(left / TILE_SIZE).toInt()
-    val lastX = floor((left + FRAME_WIDTH - 1) / TILE_SIZE).toInt()
+    val lastX = floor((left + width - 1) / TILE_SIZE).toInt()
     val firstY = floor(top / TILE_SIZE).toInt().coerceAtLeast(0)
-    val lastY = floor((top + FRAME_HEIGHT - 1) / TILE_SIZE).toInt().coerceAtMost(TILE_COUNT - 1)
+    val lastY = floor((top + height - 1) / TILE_SIZE).toInt().coerceAtMost(count - 1)
     return buildList {
         for (y in firstY..lastY) for (x in firstX..lastX) {
-            add(VisibleTile(MapTile(Math.floorMod(x, TILE_COUNT), y), (x * TILE_SIZE - left).toFloat(), (y * TILE_SIZE - top).toFloat()))
+            add(VisibleTile(MapTile(Math.floorMod(x, count), y, zoom), (x * TILE_SIZE - left).toFloat(), (y * TILE_SIZE - top).toFloat()))
         }
     }
 }
 
-/** Main-thread viewport. Downloads only tiles intersecting the current 526×300 frame. */
-internal class OnlineMapFrame(private val maps: OnlineMaps, private val scope: CoroutineScope) : AutoCloseable {
+/** A viewport owns only the tiles needed for its display. */
+internal class OnlineMapFrame(
+    private val maps: OnlineMaps, private val scope: CoroutineScope,
+    private val width: Int = FRAME_WIDTH, private val height: Int = FRAME_HEIGHT,
+    private val zoom: Int = MAP_ZOOM,
+    private val invalidate: (() -> Unit)? = null
+) : AutoCloseable {
+    private val worldSize = TILE_SIZE * (1 shl zoom).toDouble()
     private val bitmaps = LinkedHashMap<MapTile, Bitmap>(24, 0.75f, true)
     private val loading = mutableMapOf<MapTile, Job>()
     private val retryAfter = mutableMapOf<MapTile, Long>()
@@ -73,7 +79,7 @@ internal class OnlineMapFrame(private val maps: OnlineMaps, private val scope: C
     /** Returns true when the entire visible basemap is available. */
     fun draw(canvas: Canvas, center: RoutePoint, route: List<RoutePoint>, stop: RoutePoint): Boolean {
         canvas.drawColor(0xffe5e1d8.toInt())
-        val visible = visibleTiles(center)
+        val visible = visibleTiles(center, width, height, zoom)
         val keys = visible.mapTo(mutableSetOf()) { it.tile }
         for (tile in loading.keys.toList()) if (tile !in keys) loading.remove(tile)?.cancel()
         retryAfter.keys.retainAll(keys)
@@ -93,9 +99,9 @@ internal class OnlineMapFrame(private val maps: OnlineMaps, private val scope: C
         markerPaint.color = 0xff13a95b.toInt()
         canvas.drawCircle(destination.x.toFloat(), destination.y.toFloat(), 9f, markerPaint)
         markerPaint.color = Color.WHITE
-        canvas.drawCircle(FRAME_WIDTH / 2f, FRAME_HEIGHT / 2f, 10f, markerPaint)
+        canvas.drawCircle(width / 2f, height / 2f, 10f, markerPaint)
         markerPaint.color = 0xff145fd7.toInt()
-        canvas.drawCircle(FRAME_WIDTH / 2f, FRAME_HEIGHT / 2f, 7f, markerPaint)
+        canvas.drawCircle(width / 2f, height / 2f, 7f, markerPaint)
         return complete
     }
 
@@ -105,9 +111,12 @@ internal class OnlineMapFrame(private val maps: OnlineMaps, private val scope: C
                 bitmaps[tile] = maps.tile(tile)
                 if (bitmaps.size > 24) {
                     val oldest = bitmaps.entries.iterator()
-                    oldest.next().value.recycle()
+                    val evicted = oldest.next().value
+                    // Hardware display lists may retain a phone tile past this draw.
+                    if (invalidate == null) evicted.recycle()
                     oldest.remove()
                 }
+                invalidate?.invoke()
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
@@ -119,29 +128,29 @@ internal class OnlineMapFrame(private val maps: OnlineMaps, private val scope: C
     }
 
     private fun updateOverlay(center: RoutePoint, route: List<RoutePoint>, stop: RoutePoint) {
-        if (route !== lastRoute) projectedRoute = route.map(::project)
+        if (route !== lastRoute) projectedRoute = route.map { project(it, zoom) }
         lastRoute = route
         lastCenter = center
-        val world = project(center)
-        fun screenX(x: Double): Double = ((x - world.x + 1.5 * WORLD_SIZE) % WORLD_SIZE) - WORLD_SIZE / 2 + FRAME_WIDTH / 2.0
-        fun screenY(y: Double): Double = y - world.y + FRAME_HEIGHT / 2.0
+        val world = project(center, zoom)
+        fun screenX(x: Double): Double = ((x - world.x + 1.5 * worldSize) % worldSize) - worldSize / 2 + width / 2.0
+        fun screenY(y: Double): Double = y - world.y + height / 2.0
         routePath.rewind()
         var previousX = Double.NaN
         for (point in projectedRoute) {
             val x = screenX(point.x)
             val y = screenY(point.y)
-            if (previousX.isNaN() || abs(x - previousX) > WORLD_SIZE / 2) routePath.moveTo(x.toFloat(), y.toFloat())
+            if (previousX.isNaN() || abs(x - previousX) > worldSize / 2) routePath.moveTo(x.toFloat(), y.toFloat())
             else routePath.lineTo(x.toFloat(), y.toFloat())
             previousX = x
         }
-        val stopPixel = project(stop)
+        val stopPixel = project(stop, zoom)
         destination = MapPixel(screenX(stopPixel.x), screenY(stopPixel.y))
     }
 
     override fun close() {
         loading.values.toList().forEach { it.cancel() }
         loading.clear()
-        bitmaps.values.forEach { it.recycle() }
+        if (invalidate == null) bitmaps.values.forEach { it.recycle() }
         bitmaps.clear()
     }
 }

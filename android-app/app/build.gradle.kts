@@ -7,8 +7,8 @@ android {
         manifestPlaceholders["rideLabel"] = "RideSync"
         minSdk = 31
         targetSdk = 36
-        versionCode = 10
-        versionName = "0.3.5-online-prototype"
+        versionCode = 11
+        versionName = "0.4.0-online-prototype"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
     flavorDimensions += "navigation"
