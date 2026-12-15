@@ -137,6 +137,7 @@ class MainActivity:ComponentActivity() {
         var result by remember { mutableStateOf<ImportedRoute?>(null) }
         var confirmed by rememberSaveable { mutableStateOf(false) }
         var preview by remember { mutableStateOf(false) }
+        var resolvingLink by remember { mutableStateOf(false) }
         var message by remember { mutableStateOf("") }
         var busy by remember { mutableStateOf(false) }
         var manualWifi by rememberSaveable { mutableStateOf(false) }
@@ -150,6 +151,7 @@ class MainActivity:ComponentActivity() {
                 try {
                     var parsed=MapsImport.parse(text)
                     if(parsed is ImportResult.Expand) {
+                        resolvingLink=true
                         message="Resolving Google Maps link…"
                         app.recorder.event("import.short_link")
                         parsed=ShortLinkResolver.resolve(parsed.url) { status ->
@@ -161,7 +163,7 @@ class MainActivity:ComponentActivity() {
                         is ImportResult.Unsupported -> { result=null;message=value.reason;app.recorder.event("import.unsupported") }
                         is ImportResult.Expand -> { result=null;message="Could not expand this link" }
                     }
-                } finally { busy=false }
+                } finally { busy=false;resolvingLink=false }
             }
         }
         val dashName = if (manualWifi) ssid else pairedDash
@@ -280,12 +282,14 @@ class MainActivity:ComponentActivity() {
             }
             Text("${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp,letterSpacing=1.sp)
         }
-        if(preview && result!=null) {
-            LaunchedEffect(result) {
+        if(resolvingLink || preview) {
+            LaunchedEffect(Unit) {
                 lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
                     NavigationProvider.warmLocation(this@MainActivity)
                 }
             }
+        }
+        if(preview && result!=null) {
             val toBike = !dashName.isNullOrBlank()
             AlertDialog(onDismissRequest={preview=false},title={Text("Confirm destination")},text={
             Column(verticalArrangement=Arrangement.spacedBy(12.dp)) {

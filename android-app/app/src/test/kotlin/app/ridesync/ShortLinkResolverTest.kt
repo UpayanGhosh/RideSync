@@ -42,6 +42,17 @@ class ShortLinkResolverTest {
         assertNull(share.sharedLocation())
     }
 
+    @Test fun secureFirstFallsBackWhenUnavailable() = runBlocking {
+        val attempts = mutableListOf<Boolean>()
+        val result = ShortLinkResolver.resolve(short, secureFirst = true) { _, secure ->
+            attempts += secure
+            if (secure) throw UnknownHostException()
+            directions
+        }
+        assertTrue(result is ImportResult.Ready)
+        assertEquals(listOf(true, false), attempts)
+    }
+
     @Test fun redirectImportsDestinationAndWaypoints() = runBlocking {
         var attempts=0
         val result=ShortLinkResolver.resolve(short) { _,secureDns ->

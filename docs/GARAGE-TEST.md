@@ -1,6 +1,6 @@
 # Prototype 1 garage test
 
-Current build: online open-source navigation. Use **RideSync Test** for version 0.3.4 installed alongside the older app. Enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
+Current build: online open-source navigation. Use **RideSync Test** for version 0.3.5 installed alongside the older app. Enable mobile data. See [ONLINE-MAPS.md](ONLINE-MAPS.md) for service limits.
 
 Use a parked motorcycle for initial interaction tests. No firmware, ECU or motorcycle-control operation is performed by this prototype.
 

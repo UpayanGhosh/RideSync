@@ -10,6 +10,8 @@ import app.ridesync.core.ImportResult
 import app.ridesync.core.RoutePoint
 import app.ridesync.core.NavigationFix
 import app.ridesync.navigation.firstUsableFix
+import app.ridesync.navigation.AddressChoice
+import app.ridesync.navigation.lookupChoices
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.withTimeoutOrNull
 import app.ridesync.navigation.MapTile
@@ -68,6 +70,24 @@ class OnlineNavigationTest {
         client.connectionPool.evictAll()
         client.dispatcher.executorService.shutdown()
         server.close()
+    }
+
+    @Test fun ambiguousOrShortenedAddressesRequireReview() {
+        val name = "Business, Street, Area, City, State, Country"
+        val a = AddressChoice(destination, "a")
+        val b = AddressChoice(waypoint, "b")
+        assertEquals(true to listOf(a), lookupChoices(name) { listOf(a, a) })
+        assertEquals(false to listOf(a,b), lookupChoices(name) { listOf(a,b) })
+        repeat(1000) {
+            val requests = mutableListOf<String>()
+            val result = lookupChoices(name) { text ->
+                requests.add(text)
+                if (text.startsWith("Street")) listOf(b) else emptyList()
+            }
+            assertEquals(false to listOf(b), result)
+            assertEquals(3, requests.size)
+        }
+        assertTrue(lookupChoices(name) { emptyList() }.second.isEmpty())
     }
 
     @Test fun waitsThroughPoorAndStaleReadingsThenStopsAtFirstGoodFix() = runBlocking {

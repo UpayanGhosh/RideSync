@@ -33,6 +33,7 @@ import app.ridesync.core.RoutePoint
 import app.ridesync.core.RouteTracker
 import app.ridesync.core.distanceMeters
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.async
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -55,6 +56,23 @@ import kotlinx.coroutines.flow.first
 internal suspend fun Flow<NavigationFix>.firstUsableFix(now: () -> Long): NavigationFix =
     first { now() - it.elapsedMs in 0..10_000 && it.accuracyMeters in 0.0..50.0 }
 
+internal fun addressQueries(query: String): List<String> {
+    val parts = query.split(',').map { it.trim() }.filter { it.isNotEmpty() }
+    if (parts.size < 4) return listOf(query)
+    return listOf(query, (parts.take(1) + parts.takeLast(3)).joinToString(", "),
+        parts.drop(1).joinToString(", ")).distinct()
+}
+
+internal data class AddressChoice(val point: RoutePoint, val label: String)
+
+internal fun lookupChoices(query: String, search: (String) -> List<AddressChoice>): Pair<Boolean,List<AddressChoice>> {
+    for (candidate in addressQueries(query)) {
+        val matches = search(candidate).distinctBy { it.point }
+        if (matches.isNotEmpty()) return (candidate == query && matches.size == 1) to matches
+    }
+    return false to emptyList()
+}
+
 private data class PreparedNavigation(val route: OfflineRoute, val origin: NavigationFix)
 
 object NavigationProvider : NavigationBridge {
@@ -70,14 +88,30 @@ object NavigationProvider : NavigationBridge {
             var stage = "gps"
             try {
                 log.event("online.gps_requested")
-                val fix = withTimeout(25_000) {
-                    locationUpdates(activity).firstUsableFix(SystemClock::elapsedRealtime)
-                }
+                val position = async { runCatching {
+                    kotlinx.coroutines.withTimeoutOrNull(25_000) {
+                        locationUpdates(activity).firstUsableFix(SystemClock::elapsedRealtime)
+                    }
+                } }
                 stage = "geocode"
                 log.event("online.resolving_stops", mapOf("count" to route.waypoints.size + 1))
-                val stops = withContext(Dispatchers.IO) {
-                    listOf(fix.point) + (route.waypoints + route.destination).map { resolvePlace(activity, it) }
+                val destinations = try {
+                    (route.waypoints + route.destination).map { resolvePlace(activity, it) }
+                } catch (e: Exception) {
+                    position.cancel()
+                    throw e
                 }
+                stage = "gps"
+                val initial = position.await().getOrThrow()
+                val fix = if (initial != null && SystemClock.elapsedRealtime() - initial.elapsedMs > 10_000) {
+                    withTimeout(25_000) { locationUpdates(activity).firstUsableFix(SystemClock::elapsedRealtime) }
+                } else initial
+                if (fix == null) {
+                    log.event("online.gps_timeout")
+                    ready(false, "No accurate GPS position yet. Move near a window or outdoors and try again.")
+                    return@launch
+                }
+                val stops = listOf(fix.point) + destinations
                 stage = "route"
                 log.event("online.route_requested")
                 val services = maps ?: OnlineMaps.create(activity.applicationContext).also { maps = it }
@@ -119,14 +153,37 @@ object NavigationProvider : NavigationBridge {
         }
 
     @Suppress("DEPRECATION")
-    private fun resolvePlace(context: Context, place: Place): RoutePoint {
+    private suspend fun resolvePlace(context: Activity, place: Place): RoutePoint {
         place.latitude?.let { return RoutePoint(it, requireNotNull(place.longitude)) }
         require(!place.query.isNullOrBlank() && Geocoder.isPresent()) { "Share a destination with coordinates" }
-        val matches = Geocoder(context).getFromLocationName(place.query!!, 2).orEmpty()
-        require(matches.size == 1 && matches.single().hasLatitude() && matches.single().hasLongitude()) {
-            "Destination lookup is unavailable or ambiguous. Share coordinates instead."
+        val query = requireNotNull(place.query)
+        val log = (context.application as RideSyncApp).recorder
+        val (exact, matches) = withContext(Dispatchers.IO) {
+            val geocoder = Geocoder(context)
+            lookupChoices(query) { text ->
+                ensureActive()
+                val choices = geocoder.getFromLocationName(text, 5).orEmpty()
+                    .filter { it.hasLatitude() && it.hasLongitude() }
+                    .map { address ->
+                        val coordinates = String.format(Locale.US, "%.6f, %.6f", address.latitude, address.longitude)
+                        AddressChoice(RoutePoint(address.latitude, address.longitude),
+                            listOfNotNull(address.getAddressLine(0), coordinates).joinToString("\n"))
+                    }
+                log.event("online.address_matches", mapOf("count" to choices.size))
+                choices
+            }
         }
-        return RoutePoint(matches.single().latitude, matches.single().longitude)
+        require(matches.isNotEmpty()) { "Couldn’t locate this address. In Maps, press and hold the entrance to drop a pin, then share that pin." }
+        if (exact) return matches.single().point
+        return suspendCancellableCoroutine { continuation ->
+            val dialog = AlertDialog.Builder(context)
+                .setTitle("Choose a match for ${query.substringBefore(',').take(60)}")
+                .setItems(matches.map { it.label }.toTypedArray()) { _, index -> continuation.resume(matches[index].point) }
+                .setNegativeButton("Cancel") { d, _ -> d.cancel() }
+                .setOnCancelListener { continuation.resumeWith(Result.failure(IllegalArgumentException("Choose a destination to continue."))) }
+                .show()
+            continuation.invokeOnCancellation { context.runOnUiThread { dialog.dismiss() } }
+        }
     }
 
     override suspend fun warmLocation(context: Context) {

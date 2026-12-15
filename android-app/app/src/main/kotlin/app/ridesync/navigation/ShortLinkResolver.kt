@@ -32,7 +32,7 @@ object ShortLinkResolver {
 
     /** No arbitrary fetches, cross-host redirects, cookies, JS or private-network targets. */
     suspend fun resolve(url: String, record: (String) -> Unit = {}): ImportResult =
-        resolve(url) { uri, secureDns ->
+        resolve(url, secureFirst = true) { uri, secureDns ->
             record(if (secureDns) "secure_dns" else "system_dns")
             try {
                 redirect(uri, secureDns)
@@ -45,7 +45,7 @@ object ShortLinkResolver {
             }
         }
 
-    internal suspend fun resolve(url: String, request: (URI, Boolean) -> String): ImportResult = withContext(Dispatchers.IO) {
+    internal suspend fun resolve(url: String, secureFirst: Boolean = false, request: (URI, Boolean) -> String): ImportResult = withContext(Dispatchers.IO) {
         try {
             var current=URI(url)
             repeat(6) { hop ->
@@ -54,18 +54,16 @@ object ShortLinkResolver {
                 val parsed=MapsImport.parse(current.toString())
                 if(parsed !is ImportResult.Expand) return@withContext parsed
                 if(hop==5) return@withContext ImportResult.Unsupported("Too many redirects; share the full link or enter coordinates")
-                val location=try { request(current,false) }
+                val location=try { request(current,secureFirst) }
                 catch (_: IOException) {
                     ensureActive()
-                    // Some networks return an unreachable address for Maps short-link hosts.
-                    // Retry DNS over HTTPS without changing the URL, SNI or certificate checks.
-                    request(current,true)
+                    request(current,!secureFirst)
                 }
                 catch (e: NoRedirect) {
                     // Retry a landing page once. Never retry throttling or an expired link.
                     if (e.code != 200) throw e
                     ensureActive()
-                    request(current,true)
+                    request(current,!secureFirst)
                 }
                 require(location.length<=16_384)
                 current=current.resolve(location.replace("|", "%7C"))
