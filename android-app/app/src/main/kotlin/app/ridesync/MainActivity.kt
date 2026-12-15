@@ -12,17 +12,14 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
@@ -198,6 +195,73 @@ class MainActivity : ComponentActivity() {
         }
 
         androidx.activity.compose.BackHandler(enabled = diagnostics) { diagnostics = false }
+        if (session.active && session.source == SceneSource.NAVIGATION && !diagnostics) {
+            val bike = session.output == OutputTarget.TRIPPER
+            Box(Modifier.fillMaxSize().background(Color.Black)) {
+                val frame = livePreview
+                if (frame != null) {
+                    Image(
+                        bitmap = frame.asImageBitmap(),
+                        contentDescription = "Full-screen Google Maps",
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop
+                    )
+                } else {
+                    Column(
+                        Modifier.align(Alignment.Center).padding(24.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        CircularProgressIndicator(color = Accent)
+                        Text(session.message.ifBlank { "Starting Google Maps…" }, color = Color.White)
+                    }
+                }
+                // Floating top status pill
+                Surface(
+                    modifier = Modifier.align(Alignment.TopCenter).windowInsetsPadding(WindowInsets.statusBars)
+                        .padding(horizontal = 16.dp, vertical = 12.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = Color(0xCC101418)
+                ) {
+                    Row(
+                        Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (bike) "TFT Circular Stream Active" else "Phone Preview (No Bike)", color = Accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                            Text("${session.frames} frames" + if (bike) " · ${session.packets} pkts" else "", color = Muted, fontSize = 12.sp)
+                        }
+                        TextButton(onClick = { diagnostics = true }) { Text("Diagnostics") }
+                    }
+                }
+                // Floating bottom control bar
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomCenter).windowInsetsPadding(WindowInsets.navigationBars)
+                        .padding(horizontal = 16.dp, vertical = 16.dp).fillMaxWidth(),
+                    shape = MaterialTheme.shapes.large,
+                    color = Color(0xDD101418)
+                ) {
+                    Row(
+                        Modifier.padding(12.dp).fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { startService(Intent(this@MainActivity, RideService::class.java).setAction(RideService.STOP)) },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Stop") }
+                        OutlinedButton(
+                            onClick = {
+                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0")).setPackage("com.google.android.apps.maps")
+                                runCatching { startActivity(intent) }
+                            },
+                            modifier = Modifier.weight(1f)
+                        ) { Text("Open Maps") }
+                    }
+                }
+            }
+            return
+        }
         val scroll = rememberScrollState()
         LaunchedEffect(diagnostics, session.active) { scroll.scrollTo(0) }
         Column(
@@ -238,26 +302,6 @@ class MainActivity : ComponentActivity() {
                     else -> "Checking the encoder"
                 }, fontSize = 28.sp, fontWeight = FontWeight.Medium)
                 Text(session.message, color = Accent)
-                if (session.source == SceneSource.NAVIGATION) {
-                    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
-                        val frame = livePreview
-                        Box(
-                            Modifier.size(260.dp).clip(CircleShape).background(Color.Black).border(2.dp, Color(0xff3a464e), CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (frame != null) {
-                                Image(
-                                    bitmap = frame.asImageBitmap(),
-                                    contentDescription = "Live Google Maps TFT preview",
-                                    modifier = Modifier.fillMaxSize(),
-                                    contentScale = ContentScale.Crop
-                                )
-                            } else {
-                                Text("Waiting for Google Maps…", color = Muted, fontSize = 13.sp)
-                            }
-                        }
-                    }
-                }
                 if (streaming) {
                     Text(if (bike) "Live Google Maps stream active on Tripper Dash." else "Streaming live Google Maps to virtual dashboard.", color = Muted)
                     Text("${session.frames} frames encoded" + if (bike) " · ${session.packets} packets sent" else "", fontSize = 13.sp)

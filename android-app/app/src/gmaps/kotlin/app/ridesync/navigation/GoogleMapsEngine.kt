@@ -225,24 +225,39 @@ class GoogleMapsEngine(
 
     private fun renderPreview(bitmap: Bitmap?, state: OverlayState, now: Long) {
         val app = context as? RideSyncApp ?: return
-        if (!app.previewEnabled || now - lastPreviewAt < 350) return
+        if (!app.previewEnabled || now - lastPreviewAt < 120) return
         lastPreviewAt = now
+        val pw = 820
+        val ph = 760
         try {
             val target = previewReader ?: ImageReader.newInstance(
-                526, 300, PixelFormat.RGBA_8888, 2,
+                pw, ph, PixelFormat.RGBA_8888, 2,
                 HardwareBuffer.USAGE_GPU_COLOR_OUTPUT or HardwareBuffer.USAGE_CPU_READ_RARELY
             ).also { previewReader = it }
             val renderer = previewRenderer ?: android.graphics.HardwareRenderer().also {
                 it.setSurface(target.surface)
                 previewRenderer = it
             }
-            val node = previewNode ?: android.graphics.RenderNode("RideSyncPreview").also {
-                it.setPosition(0, 0, 526, 300)
+            val node = previewNode ?: android.graphics.RenderNode("RideSyncPhoneMap").also {
+                it.setPosition(0, 0, pw, ph)
                 renderer.setContentRoot(it)
                 previewNode = it
             }
             val canvas = node.beginRecording()
-            try { CircularOverlay.draw(canvas, bitmap, state) } finally { node.endRecording() }
+            try {
+                canvas.drawColor(android.graphics.Color.BLACK)
+                if (state.active && bitmap != null && bitmap.width >= 1540 && bitmap.height >= 760) {
+                    // Full clean Google Maps canvas (right of Maps' left instruction panel)
+                    canvas.drawBitmap(
+                        bitmap,
+                        android.graphics.Rect(720, 0, 1540, 760),
+                        android.graphics.Rect(0, 0, pw, ph),
+                        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                    )
+                } else {
+                    CircularOverlay.draw(canvas, bitmap, state)
+                }
+            } finally { node.endRecording() }
             renderer.createRenderRequest().syncAndDraw()
             val image = target.acquireLatestImage() ?: return
             try {
@@ -250,24 +265,24 @@ class GoogleMapsEngine(
                 val rowStride = plane.rowStride
                 val pixelStride = plane.pixelStride
                 val buf = plane.buffer
-                val out = Bitmap.createBitmap(526, 300, Bitmap.Config.ARGB_8888)
-                if (pixelStride == 4 && rowStride == 526 * 4) {
+                val out = Bitmap.createBitmap(pw, ph, Bitmap.Config.ARGB_8888)
+                if (pixelStride == 4 && rowStride == pw * 4) {
                     buf.rewind()
                     out.copyPixelsFromBuffer(buf)
                 } else {
-                    val pixels = IntArray(526 * 300)
-                    for (y in 0 until 300) {
+                    val pixels = IntArray(pw * ph)
+                    for (y in 0 until ph) {
                         val row = y * rowStride
-                        for (x in 0 until 526) {
+                        for (x in 0 until pw) {
                             val off = row + x * pixelStride
                             val r = buf.get(off).toInt() and 0xFF
                             val g = buf.get(off + 1).toInt() and 0xFF
                             val b = buf.get(off + 2).toInt() and 0xFF
                             val a = buf.get(off + 3).toInt() and 0xFF
-                            pixels[y * 526 + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
+                            pixels[y * pw + x] = (a shl 24) or (r shl 16) or (g shl 8) or b
                         }
                     }
-                    out.setPixels(pixels, 0, 526, 0, 0, 526, 300)
+                    out.setPixels(pixels, 0, pw, 0, 0, pw, ph)
                 }
                 app.publishPreview(out)
             } finally { image.close() }

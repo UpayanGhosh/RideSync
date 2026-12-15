@@ -110,7 +110,7 @@ import rikka.shizuku.Shizuku
                 onClick = { onPhone(destination.trim().takeIf { it.isNotEmpty() }) },
                 enabled = canStart && granted,
                 modifier = Modifier.fillMaxWidth()
-            ) { Text("Preview Google Maps on phone (no bike)") }
+            ) { Text("Start Google Maps on phone (no bike)") }
         }
     }
 }
