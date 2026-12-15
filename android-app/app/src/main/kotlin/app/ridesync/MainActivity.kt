@@ -304,6 +304,17 @@ class MainActivity : ComponentActivity() {
                                     destination = dest
                                 )
                             }
+                        },
+                        onPhone = { dest ->
+                            withSessionPermissions(false, true) {
+                                launchSession(
+                                    SceneSource.NAVIGATION,
+                                    OutputTarget.SIMULATOR,
+                                    null,
+                                    "",
+                                    destination = dest
+                                )
+                            }
                         }
                     )
                 } else {

@@ -7,7 +7,8 @@ import androidx.compose.runtime.Composable
     hasBike: Boolean,
     destination: String,
     onDestinationChange: (String) -> Unit,
-    onBike: (String?) -> Unit
+    onBike: (String?) -> Unit,
+    onPhone: (String?) -> Unit
 ) {}
 
 @Composable internal fun GmapsDiagnostics(canStart: Boolean, onVdashDemo: () -> Unit, onVdashMaps: () -> Unit) {}

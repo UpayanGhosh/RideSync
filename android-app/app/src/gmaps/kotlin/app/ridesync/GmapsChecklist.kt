@@ -26,7 +26,8 @@ import rikka.shizuku.Shizuku
     hasBike: Boolean,
     destination: String,
     onDestinationChange: (String) -> Unit,
-    onBike: (String?) -> Unit
+    onBike: (String?) -> Unit,
+    onPhone: (String?) -> Unit
 ) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
@@ -105,6 +106,11 @@ import rikka.shizuku.Shizuku
                 enabled = canStart && hasBike && granted,
                 modifier = Modifier.fillMaxWidth()
             ) { Text("Start Google Maps on bike") }
+            OutlinedButton(
+                onClick = { onPhone(destination.trim().takeIf { it.isNotEmpty() }) },
+                enabled = canStart && granted,
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Preview Google Maps on phone (no bike)") }
         }
     }
 }
