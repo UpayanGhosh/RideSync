@@ -40,6 +40,10 @@ class RecorderTest {
             }
         }
     }
+    @Test fun acceptsReviewedPipelineMetrics() {
+        val log=FlightRecorder(RuntimeEnvironment.getApplication())
+        log.event("pipeline.sample",mapOf("acks_key" to 2L,"acks_frame" to 40L,"maps_source_age_ms" to 1200L))
+    }
     @Test fun rejectsSensitiveAndUnreviewedFields() {
         val log=FlightRecorder(RuntimeEnvironment.getApplication())
         listOf("password","ssid","latitude","longitude","key","url","payload").forEach { field ->

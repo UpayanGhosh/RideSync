@@ -33,10 +33,29 @@ class ProtocolTest {
     }
     @Test fun rejectsMalformedControl() {
         val good = ControlCodec.encode(listOf(Segment(8,4,byteArrayOf(1))),255)
-        listOf(good.dropLast(1).toByteArray(),good+0, good.copyOf().also { it[3]=99 }).forEach {
+        listOf(good.dropLast(1).toByteArray(),good.copyOf().also { it[3]=99 }).forEach {
             assertThrows(IllegalArgumentException::class.java) { ControlCodec.decode(it) }
         }
         assertEquals(255, good[16].toInt() and 255)
+    }
+    @Test fun acceptsFirmwareHeaderAndTrailingBytes() {
+        val packet=ControlCodec.encode(listOf(Segment(9,4,byteArrayOf(0x55))),0)
+        packet[4]=1; packet[7]=2
+        assertEquals(0x55,ControlCodec.decode(packet+byteArrayOf(1,2)).last().u8())
+    }
+    @Test fun repeatedControlMessagesStayBounded() {
+        repeat(10000) { i ->
+            val fields=DashboardMessages.routeCard(DashboardMessages.NavFields(title="Main",totalDist=i,eta="1234"),true)
+            val result=ControlCodec.decode(ControlCodec.encode(fields,i and 255))
+            assertEquals(0x55,result.single { it.type==6 && it.subtype==5 }.u8())
+        }
+    }
+    @Test fun activeNavigationCarriesTurnDistanceInObservedField() {
+        val nav=DashboardMessages.NavFields(glyph=4,turnDist=1234,turnUnit=0x30,totalDist=100)
+        val values=ControlCodec.decode(ControlCodec.encode(DashboardMessages.activeNav(nav),0))
+        assertArrayEquals(byteArrayOf(0x04,0xd2.toByte()),values.single { it.type==5 && it.subtype==4 }.payload)
+        assertEquals(0x30,values.single { it.type==5 && it.subtype==6 }.u8())
+        assertFalse(DashboardMessages.routeCard(nav,true).any { it.type==5 && it.subtype==4 })
     }
     @Test fun annexBAndAvccNormalize() {
         val nals = listOf(byteArrayOf(0x67,2),byteArrayOf(0x65,3,4))

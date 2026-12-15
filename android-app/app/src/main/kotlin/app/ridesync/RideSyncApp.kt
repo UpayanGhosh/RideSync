@@ -15,9 +15,10 @@ class RideSyncApp : Application() {
     private val savedDash = MutableStateFlow<String?>(null)
     val pairedDash = savedDash.asStateFlow()
 
-    internal fun savePairedDash(ssid: String?) {
+    internal val pairedBssid: String? get() = dashboardPreferences.getString("bssid", null)
+    internal fun savePairedDash(ssid: String?, bssid: String? = null) {
         require(ssid == null || ssid == tripperWifiName(ssid))
-        dashboardPreferences.edit().putString("ssid", ssid).apply()
+        dashboardPreferences.edit().putString("ssid", ssid).putString("bssid", if (ssid == null) null else bssid).apply()
         savedDash.value = ssid
     }
 

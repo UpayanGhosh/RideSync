@@ -93,13 +93,13 @@ class DashboardRecoveryTest {
                 receiver.receive(packet)
                 packet.data.copyOf(packet.length)
             }
-            val before=packets(5)
+            val before=packets(10)
             disconnect()
             val stopped=packets(2).flatMap(ControlCodec::decode).filter { it.type!=2 }
             assertEquals(listOf(5 to 86,6 to 5),stopped.map { it.type to it.subtype })
             stopped.forEach { assertArrayEquals(byteArrayOf(0xaa.toByte()),it.payload) }
             advance(2000)
-            val after=packets(5)
+            val after=packets(10)
             assertEquals(2,opened)
             before.zip(after).forEach { (first,second)->assertArrayEquals(first,second) }
             disconnect()

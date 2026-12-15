@@ -23,6 +23,8 @@ internal suspend fun keepDashboardConnected(
             attempt(retries > 0) { streamingSince = SystemClock.elapsedRealtime() }
         } catch (e: CancellationException) {
             throw e
+        } catch (e: WifiUserCancelledException) {
+            throw e
         } catch (e: Exception) {
             streamingSince?.let {
                 streamed = true

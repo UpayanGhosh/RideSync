@@ -13,6 +13,7 @@ android {
     }
     flavorDimensions += "navigation"
     productFlavors {
+        create("gmaps") { dimension = "navigation"; applicationIdSuffix = ".gmaps"; minSdk = 34; versionName = "0.5.0-gmaps"; proguardFile("proguard-gmaps.pro"); manifestPlaceholders["rideLabel"] = "RideSync Maps" }
         create("demo") { dimension = "navigation"; applicationIdSuffix = ".demo" }
         create("offline") {
             dimension = "navigation"
@@ -30,7 +31,7 @@ android {
             buildConfigField("String", "ROUTE_URL", "\"$routeUrl\"")
         }
     }
-    buildFeatures { compose = true; buildConfig = true }
+    buildFeatures { compose = true; buildConfig = true; aidl = true }
     testOptions { unitTests.isIncludeAndroidResources = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17; isCoreLibraryDesugaringEnabled = true }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
@@ -47,6 +48,8 @@ dependencies {
     implementation("androidx.core:core-ktx:1.17.0")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
     implementation("com.squareup.okhttp3:okhttp-dnsoverhttps:5.5.1")
+    "gmapsImplementation"("dev.rikka.shizuku:api:13.1.5")
+    "gmapsImplementation"("dev.rikka.shizuku:provider:13.1.5")
     "offlineImplementation"("org.mapsforge:mapsforge-map-android:0.25.0")
     "offlineImplementation"("org.mapsforge:mapsforge-map-reader:0.25.0")
     "offlineImplementation"("org.mapsforge:mapsforge-themes:0.25.0")

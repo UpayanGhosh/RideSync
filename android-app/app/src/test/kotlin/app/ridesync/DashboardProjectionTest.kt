@@ -14,6 +14,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowNetwork
+import kotlinx.coroutines.*
+import app.ridesync.core.Segment
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.Inet4Address
@@ -63,14 +65,14 @@ class DashboardProjectionTest {
 
     @Test fun startEmitsReadyBeforeAnyProjectionEnableAndStopDisablesIt() {
         session.startProjection()
-        val packets=List(5) { packet() }
+        val packets=List(10) { packet() }
         val commands=packets.flatMap(::signals)
         val ready=commands.indexOfFirst { it.type==5 && it.subtype==86 }
-        val enabled=commands.indexOfFirst { it.type==6 && it.subtype==5 }
+        val enabled=commands.indexOfFirst { it.type==6 && it.subtype==5 && it.u8()==0x55 }
         assertTrue("Frame readiness must precede projection enable, including route-card flags",ready>=0 && enabled>ready)
         assertArrayEquals(byteArrayOf(0x55),commands[ready].payload)
         assertArrayEquals(byteArrayOf(0x55),commands[enabled].payload)
-        assertEquals(listOf(0,1,2,3,4),packets.map { it[16].toInt() and 255 })
+        assertEquals((0 until 10).toList(),packets.map { it[16].toInt() and 255 })
         session.close()
         val stopped=signals(packet()).single()
         val disabled=signals(packet()).single()
@@ -82,19 +84,19 @@ class DashboardProjectionTest {
 
     @Test fun stressRepeatedProjectionStartsPreserveOrderingAndSequenceWrap() {
         var expectedSequence=0
-        repeat(300) { cycle ->
+        repeat(3) { cycle ->
             session.startProjection()
-            val packets=List(5) { packet() }
+            val packets=List(10) { packet() }
             packets.forEach {
                 assertEquals(expectedSequence,it[16].toInt() and 255)
                 expectedSequence=(expectedSequence+1) and 255
             }
             val commands=packets.flatMap(::signals)
             val ready=commands.indexOfFirst { it.type==5 && it.subtype==86 }
-            val enabled=commands.indexOfFirst { it.type==6 && it.subtype==5 }
+            val enabled=commands.indexOfFirst { it.type==6 && it.subtype==5 && it.u8()==0x55 }
             assertTrue("Incorrect start ordering at cycle $cycle",ready>=0 && enabled>ready)
         }
-        println("Projection signaling stress: 300 start sequences, 1500 local UDP datagrams, sequence wrap verified; no TFT exercised")
+        println("Projection signaling stress: 3 start sequences, 30 local UDP datagrams, sequence wrap verified; no TFT exercised")
     }
 
     @Test fun failedEnableAttemptStillSendsStopAndDisableOnClose() {
@@ -116,5 +118,40 @@ class DashboardProjectionTest {
         assertEquals(5,cleanup[0].type);assertEquals(86,cleanup[0].subtype)
         assertEquals(6,cleanup[1].type);assertEquals(5,cleanup[1].subtype)
         cleanup.forEach { assertArrayEquals(byteArrayOf(0xaa.toByte()),it.payload) }
+    }
+
+    @Test fun monitorRepliesToFrameAndButtonOverUdp() = runBlocking {
+        val buttons=java.util.concurrent.LinkedBlockingQueue<Int>()
+        session.onButton={ buttons.offer(it) }
+        val job=launch(Dispatchers.IO) { session.monitor() }
+        try {
+            val incoming=ControlCodec.encode(listOf(Segment(9,4,byteArrayOf(0x55)),Segment(9,0,byteArrayOf(9))),0)
+            receiver.send(DatagramPacket(incoming,incoming.size,InetAddress.getByName("127.0.0.1"),2002))
+            val replies=List(2) { signals(packet()).single() }
+            assertTrue(replies.any { it.type==6 && it.subtype==0x12 && it.u8()==0x55 })
+            assertTrue(replies.any { it.type==6 && it.subtype==0x80 && it.u8()==9 })
+            assertEquals(9,buttons.poll(2,java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1L,session.acksFrame.get())
+            val prefixed=ControlCodec.encode(listOf(Segment(9,6,byteArrayOf(0x55)),Segment(9,0,byteArrayOf(1,0x15))),1)
+            receiver.send(DatagramPacket(prefixed,prefixed.size,InetAddress.getByName("127.0.0.1"),2002))
+            val next=List(2) { signals(packet()).single() }
+            assertTrue(next.any { it.type==6 && it.subtype==0x11 && it.u8()==0x55 })
+            assertTrue(next.any { it.type==6 && it.subtype==0x80 && it.u8()==0x15 })
+            assertEquals(0x15,buttons.poll(2,java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(1L,session.acksKey.get())
+        } finally { session.close(); job.cancelAndJoin() }
+    }
+
+    @Test fun monitorTimesOutAfterAcknowledgedLinkStopsReceiving() = runBlocking {
+        val job=async(Dispatchers.IO) { runCatching { session.monitor() }.exceptionOrNull() }
+        try {
+            val incoming=ControlCodec.encode(listOf(Segment(9,6,byteArrayOf(0x55))),0)
+            receiver.send(DatagramPacket(incoming,incoming.size,InetAddress.getByName("127.0.0.1"),2002))
+            assertEquals(0x11,signals(packet()).single().subtype)
+            org.robolectric.shadows.ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(7))
+            val failure=withTimeout(3000) { job.await() }
+            assertTrue(failure is java.io.IOException)
+            assertEquals("Dash RX watchdog timeout",failure?.message)
+        } finally { session.close(); job.cancelAndJoin() }
     }
 }

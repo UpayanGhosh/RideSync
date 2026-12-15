@@ -10,6 +10,13 @@ interface FrameSource : AutoCloseable {
     fun start(onFrame: (Bitmap) -> Unit, onFailure: (Throwable) -> Unit)
     override fun close()
 }
+interface SurfaceFrameSource : FrameSource {
+    fun startSurface(surface: android.view.Surface, onFailure: (Throwable) -> Unit)
+    fun setFrameRate(fps: Int) {}
+    fun snapshot(): android.os.Bundle = android.os.Bundle()
+    fun sourceFrameAgeMs(): Long? = null
+    fun button(code: Int) {}
+}
 interface NavigationBridge {
     @androidx.compose.runtime.Composable
     fun LiveMap(onStop: () -> Unit, onDiagnostics: () -> Unit) {}

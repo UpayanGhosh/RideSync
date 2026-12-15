@@ -133,12 +133,13 @@ class DashboardPairingTest {
         assertTrue(manager.networkCallbacks.isEmpty())
     }
 
-    @Test fun savedSsidConnectsExactlyWithoutRequestingLocationSensitiveWifiInfo() = runBlocking {
+    @Test fun savedSsidConnectsExactlyWithWifiCapabilities() = runBlocking {
         DashboardWifi(app,app.recorder).use { wifi ->
             val link=async(start=CoroutineStart.UNDISPATCHED) { wifi.connect(ssid,TRIPPER_FACTORY_PASSPHRASE) {} }
             val callback=manager.networkCallbacks.single()
             callback.onAvailable(selected)
             callback.onLinkPropertiesChanged(selected,links())
+            callback.onCapabilitiesChanged(selected,capabilities(ssid))
             assertEquals(ssid,link.await().ssid)
         }
         assertTrue(manager.networkCallbacks.isEmpty())
@@ -173,9 +174,11 @@ class DashboardPairingTest {
     private fun answerAuthentication(dash: DatagramSocket, accepted: Boolean) {
         val keys=KeyPairGenerator.getInstance("RSA").apply { initialize(1024) }.generateKeyPair()
         fun read(): Segment {
-            val packet=DatagramPacket(ByteArray(2048),2048)
-            dash.receive(packet)
-            return ControlCodec.decode(packet.data.copyOf(packet.length)).single { it.type==8 }
+            while (true) {
+                val packet=DatagramPacket(ByteArray(2048),2048)
+                dash.receive(packet)
+                ControlCodec.decode(packet.data.copyOf(packet.length)).firstOrNull { it.type==8 }?.let { return it }
+            }
         }
         fun send(segments: List<Segment>) {
             val bytes=ControlCodec.encode(segments,0)

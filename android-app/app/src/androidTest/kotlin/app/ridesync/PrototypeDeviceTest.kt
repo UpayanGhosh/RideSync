@@ -55,6 +55,33 @@ class PrototypeDeviceTest {
         } finally { encoder.close();bitmap.recycle() }
     }
 
+    @Test fun asyncSurfaceProducesAvcOffMainThread() {
+        val latch=java.util.concurrent.CountDownLatch(1)
+        val error=java.util.concurrent.atomic.AtomicReference<Throwable>()
+        val callbackThread=java.util.concurrent.atomic.AtomicReference<Thread>()
+        val encoder=AvcEncoder(FlightRecorder(context)) { nals,_ ->
+            if(nals.any { (it[0].toInt() and 31)==5 }) {
+                callbackThread.set(Thread.currentThread()); latch.countDown()
+            }
+        }
+        encoder.onError = { error.set(it); latch.countDown() }
+        try {
+            encoder.start(async=true)
+            encoder.updateBitrate(8)
+            encoder.requestKeyframe()
+            repeat(8) {
+                val canvas=encoder.inputSurface.lockHardwareCanvas()
+                try { canvas.drawColor(Color.CYAN) } finally { encoder.inputSurface.unlockCanvasAndPost(canvas) }
+                Thread.sleep(100)
+            }
+            assertTrue("No async output",latch.await(10,java.util.concurrent.TimeUnit.SECONDS))
+            error.get()?.let { throw AssertionError("Async encoder failed",it) }
+            assertNotNull(callbackThread.get())
+            assertNotEquals(android.os.Looper.getMainLooper().thread,callbackThread.get())
+        } finally { encoder.close() }
+        encoder.close()
+    }
+
     @Test fun replacementEncoderProducesAnIndependentDecoderRefresh() {
         val bitmap=Bitmap.createBitmap(526,300,Bitmap.Config.ARGB_8888)
         val log=FlightRecorder(context)

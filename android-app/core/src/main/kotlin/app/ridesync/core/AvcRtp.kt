@@ -1,6 +1,7 @@
 package app.ridesync.core
 
 import java.nio.ByteBuffer
+import java.util.concurrent.atomic.AtomicLong
 
 /** Normalize Android AVC buffers without assuming one NAL per codec buffer. */
 object Avc {
@@ -33,26 +34,57 @@ object Avc {
 }
 
 /** RFC 6184 packetization, with the observed Tripper research payload limits. */
-class RtpPacketizer(private val ssrc: Int, initialSequence: Int = 0) {
+class RtpPacketizer(private val ssrc: Int, initialSequence: Int = 0, private val tripper: Boolean = false) {
+    val frames = AtomicLong()
+    val keyframes = AtomicLong()
+    val packets = AtomicLong()
+    val bytes = AtomicLong()
+    @Volatile private var waitKey = tripper
+    private var sps: ByteArray? = null
+    private var pps: ByteArray? = null
+    fun waitForKeyframe() { waitKey = true }
     private var sequence = initialSequence and 65535
     private fun packet(payload: ByteArray, timestamp: Long, marker: Boolean): ByteArray =
         ByteBuffer.allocate(12 + payload.size).apply {
+            packets.incrementAndGet(); bytes.addAndGet((12 + payload.size).toLong())
             put(0x80.toByte()); put((96 or if (marker) 128 else 0).toByte())
             putShort(sequence.toShort()); sequence = (sequence + 1) and 65535
             putInt(timestamp.toInt()); putInt(ssrc); put(payload)
         }.array()
     fun accessUnit(nals: List<ByteArray>, presentationTimeUs: Long): List<ByteArray> {
         val timestamp = presentationTimeUs * 90 / 1000
-        return buildList {
-            nals.forEachIndexed { index, nal ->
+        val filtered = if (tripper) {
+            val out = mutableListOf<ByteArray>()
+            nals.forEach { nal ->
                 require(nal.isNotEmpty() && nal[0].toInt() and 0x80 == 0)
-                val lastNal = index == nals.lastIndex
-                if (nal.size <= 1358) add(packet(nal, timestamp, lastNal))
+                when (nal[0].toInt() and 31) {
+                    7 -> { sps = nal.copyOf().also { if (it.size >= 4 && it[1] == 0x42.toByte() && it[3] == 0x29.toByte()) it[2] = 0 }; }
+                    8 -> pps = nal.copyOf()
+                    6, 9 -> Unit
+                    5 -> {
+                        val a = sps; val b = pps
+                        if (a != null && b != null) out += a + byteArrayOf(0, 0, 0, 1) + b + byteArrayOf(0, 0, 0, 1) + nal
+                        else out += nal
+                        waitKey = false
+                    }
+                    else -> if (!waitKey) out += nal
+                }
+            }
+            out
+        } else nals
+        if (filtered.isEmpty()) return emptyList()
+        frames.incrementAndGet()
+        if (nals.any { it.isNotEmpty() && it[0].toInt() and 31 == 5 }) keyframes.incrementAndGet()
+        return buildList {
+            filtered.forEachIndexed { index, nal ->
+                require(nal.isNotEmpty() && nal[0].toInt() and 0x80 == 0)
+                val lastNal = index == filtered.lastIndex
+                if (nal.size <= if (tripper) 1380 else 1358) add(packet(nal, timestamp, lastNal))
                 else {
                     val header = nal[0].toInt() and 255
                     var offset = 1
                     while (offset < nal.size) {
-                        val end = minOf(offset + 1358, nal.size)
+                        val end = minOf(offset + if (tripper) 1378 else 1358, nal.size)
                         val first = offset == 1; val last = end == nal.size
                         val payload = ByteArray(end - offset + 2)
                         payload[0] = ((header and 0xe0) or 28).toByte()

@@ -16,7 +16,7 @@ sealed interface ImportResult {
     data class Unsupported(val reason: String) : ImportResult
 }
 enum class SessionPhase { IDLE, CONNECTING_WIFI, AUTHENTICATING, STARTING, STREAMING, RECONNECTING, STOPPING, ERROR }
-enum class OutputTarget { SIMULATOR, TRIPPER }
+enum class OutputTarget { SIMULATOR, TRIPPER, VDASH }
 enum class SceneSource { DEMO, NAVIGATION }
 data class SessionState(
     val phase: SessionPhase = SessionPhase.IDLE,

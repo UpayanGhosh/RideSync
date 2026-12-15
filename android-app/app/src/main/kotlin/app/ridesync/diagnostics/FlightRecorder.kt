@@ -25,7 +25,7 @@ class FlightRecorder(private val context: Context) {
     private var createdAt=System.currentTimeMillis()
     private var session = "application"
     private val prefs = context.getSharedPreferences("recorder", Context.MODE_PRIVATE)
-    private val allowedFields = setOf("phase", "source", "output", "reason", "count", "bytes", "frames", "packets", "duration_ms", "age_ms", "width", "height", "fps", "bitrate", "codec", "sdk", "network", "validated", "wifi", "cellular", "screen_on", "interactive", "locked", "power_save", "thermal", "battery_pct", "memory_mb", "accuracy_m", "fix_age_ms", "type", "subtype", "size", "attempt", "port", "host", "operation", "status", "dropped", "session_ms", "permission", "granted", "error_class", "stack", "event_id")
+    private val allowedFields = setOf("phase", "source", "output", "reason", "count", "bytes", "frames", "packets", "acks_key", "acks_frame", "maps_source_age_ms", "duration_ms", "age_ms", "width", "height", "fps", "bitrate", "codec", "sdk", "network", "validated", "wifi", "cellular", "screen_on", "interactive", "locked", "power_save", "thermal", "battery_pct", "memory_mb", "accuracy_m", "fix_age_ms", "type", "subtype", "size", "attempt", "port", "host", "operation", "status", "dropped", "session_ms", "permission", "granted", "error_class", "stack", "event_id")
     init {
         prune()
         event("application.started", mapOf("sdk" to Build.VERSION.SDK_INT))

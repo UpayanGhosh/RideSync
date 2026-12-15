@@ -34,6 +34,8 @@ class RideService:Service() {
     private var failure=false
     private var started=false
     private var paired=false
+    private var connectedBssid:String?=null
+    private var connectionAttempt=1
     private var retiredPackets=0L
     @Volatile private var frames=0L
     private var dropped=0L
@@ -45,8 +47,10 @@ class RideService:Service() {
     private var lastSampleAt=0L
     private var previousFrames=0L
     private var lastFixLog=0L
+    @Volatile private var lastGoodFix=0L
     private val locationListener=android.location.LocationListener { fix ->
         val now=SystemClock.elapsedRealtime()
+        if(fix.hasAccuracy() && fix.accuracy<=50f && (SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos) in 0..10_000_000_000L) lastGoodFix=now
         if(now-lastFixLog>=5000) {
             log.event("location.quality",mapOf("accuracy_m" to fix.accuracy,"fix_age_ms" to maxOf(0,(SystemClock.elapsedRealtimeNanos()-fix.elapsedRealtimeNanos)/1_000_000)))
             lastFixLog=now
@@ -90,7 +94,9 @@ class RideService:Service() {
                 getSystemService(android.location.LocationManager::class.java).requestLocationUpdates(android.location.LocationManager.PASSIVE_PROVIDER,5000,0f,locationListener,Looper.getMainLooper())
             }
             getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networkCallback)
-            wake=getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK,"RideSync:stream").apply { setReferenceCounted(false);acquire(10*60*1000L) }
+            @Suppress("DEPRECATION")
+            val wakeLevel=if(BuildConfig.FLAVOR=="gmaps" && selected==SceneSource.NAVIGATION) PowerManager.SCREEN_DIM_WAKE_LOCK else PowerManager.PARTIAL_WAKE_LOCK
+            wake=getSystemService(PowerManager::class.java).newWakeLock(wakeLevel,"RideSync:stream").apply { setReferenceCounted(false);acquire(10*60*1000L) }
             val ssid=intent.getStringExtra("ssid")
             val password=if(pairing) TRIPPER_FACTORY_PASSPHRASE else intent.getStringExtra("password").orEmpty()
             // Remove credentials immediately; never persist or include the Intent in diagnostics.
@@ -101,11 +107,12 @@ class RideService:Service() {
                         pairing -> {
                             phase(SessionPhase.CONNECTING_WIFI,"Choose your dash in Android’s Wi-Fi picker")
                             val session=openDashboard(null,password,45_000,CompletableDeferred())
-                            app.savePairedDash(session.ssid)
+                            app.savePairedDash(session.ssid,connectedBssid)
                             paired=true
                             log.event("dashboard.paired",critical=true)
                             stopSelf()
                         }
+                        target==OutputTarget.VDASH -> runVdash(selected)
                         target==OutputTarget.TRIPPER -> {
                             check(!ssid.isNullOrBlank()) { "Pair your dash before starting" }
                             runDashboardRide(ssid,password,selected)
@@ -119,6 +126,7 @@ class RideService:Service() {
                         }
                     }
                 } catch(e:CancellationException) { throw e }
+                catch(e:WifiUserCancelledException) { phase(SessionPhase.IDLE,"Wi-Fi selection cancelled");stopSelf() }
                 catch(e:DashboardRecoveryExhausted) { fail(e,"wifi_recovery") }
                 catch(t:Throwable) { fail(t,if(pairing) "pairing" else "session_start") }
             }
@@ -137,7 +145,8 @@ class RideService:Service() {
     }
     private suspend fun openDashboard(ssid:String?,password:String,timeoutMs:Int,disconnected:CompletableDeferred<IOException>):DashboardSession {
         val wifiConnection=DashboardWifi(this,log).also { wifi=it }
-        val link=wifiConnection.connect(ssid,password,timeoutMs) { disconnected.complete(IOException("Dashboard Wi-Fi lost")) }
+        val link=wifiConnection.connect(ssid,password,timeoutMs,app.pairedBssid,connectionAttempt) { disconnected.complete(IOException("Dashboard Wi-Fi lost")) }
+        connectedBssid=link.bssid
         phase(SessionPhase.AUTHENTICATING,"Authenticating with dashboard")
         val session=DashboardSession(link,log).also { dash=it }
         coroutineScope {
@@ -151,6 +160,7 @@ class RideService:Service() {
     }
     private suspend fun runDashboardRide(ssid:String,password:String,selected:SceneSource):Nothing = keepDashboardConnected(
         onRetry={ attempt,error ->
+            connectionAttempt=attempt+1
             log.error("dashboard.connection_interrupted",error)
             log.event("dashboard.reconnecting",mapOf("attempt" to attempt),true)
             phase(SessionPhase.RECONNECTING,"Reconnecting to dashboard ($attempt/$DASHBOARD_RETRY_LIMIT). Approve Wi-Fi if Android asks.")
@@ -193,6 +203,28 @@ class RideService:Service() {
             }
         }
     }
+    private suspend fun runVdash(selected:SceneSource) = coroutineScope {
+        val disconnected=CompletableDeferred<IOException>()
+        val session=DashboardSession(null,log,EndpointConfig("127.0.0.1",2100,"127.0.0.1",5100,true))
+        dash=session
+        try {
+            phase(SessionPhase.AUTHENTICATING,"Connecting to vdash")
+            session.authenticate("RE_TEST_000000")
+            withContext(worker) { session.startProjection() }
+            startRenderer(selected)
+            if(failure) return@coroutineScope
+            startEncoder(session,disconnected)
+            phase(SessionPhase.STREAMING,"Sending frames to vdash")
+            val monitor=launch {
+                try { session.monitor() } catch(e:CancellationException) { throw e }
+                catch(e:IOException) { disconnected.complete(e) }
+            }
+            try { throw disconnected.await() } finally { monitor.cancel() }
+        } finally {
+            encoderJob?.cancelAndJoin();encoderJob=null
+            session.close();retiredPackets+=session.packets;dash=null
+        }
+    }
     private fun startEncoder(session:DashboardSession?=null,disconnected:CompletableDeferred<IOException>?=null) {
         pipelineStartedAt=SystemClock.elapsedRealtime()
         lastFrame=0
@@ -204,8 +236,51 @@ class RideService:Service() {
                     catch(e:IOException) { checkNotNull(disconnected).complete(e);return@frame }
                     units++;frames++;lastFrame=SystemClock.elapsedRealtime()
                 }.use { encoder ->
-                    encoder.start()
-                    for(bitmap in pending) try { encoder.render(bitmap) } finally { bitmap.recycle() }
+                    val surfaceSource=source as? SurfaceFrameSource
+                    encoder.onError={ error -> scope.launch { fail(error,"video_pipeline") } }
+                    encoder.start(async=surfaceSource!=null)
+                    session?.onKeyframeRequested={ runCatching { encoder.requestKeyframe() } }
+                        session?.statusSupplier={
+                            val data=surfaceSource?.snapshot() ?: Bundle()
+                            val prefs=getSharedPreferences("gmaps_privacy",MODE_PRIVATE)
+                            val caller=if(prefs.getBoolean("caller",false) && data.getInt("callState",0)!=0) data.getString("caller") ?: data.getString("number") else null
+                            val media=if(prefs.getBoolean("media",false) && data.containsKey("mediaPkg")) DashboardMedia(data.getString("song", ""),data.getString("album", ""),data.getString("artist", ""),data.getBoolean("playing")) else null
+                            val battery=registerReceiver(null,IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+                            val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
+                            val scale=battery?.getIntExtra(BatteryManager.EXTRA_SCALE,100) ?: 100
+                            val status=battery?.getIntExtra(BatteryManager.EXTRA_STATUS,-1) ?: -1
+                            val temp=battery?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE,250) ?: 250
+                            DashboardStatus(batteryPct=if(level>=0 && scale>0) level*100/scale else 0,
+                                charging=status==BatteryManager.BATTERY_STATUS_CHARGING || status==BatteryManager.BATTERY_STATUS_FULL,
+                                tempC=temp/10, gpsFix=lastGoodFix>0 && SystemClock.elapsedRealtime()-lastGoodFix<=10_000,
+                                caller=caller,media=media)
+                        }
+                    if(surfaceSource!=null) {
+                        session?.onButton={ surfaceSource.button(it) }
+                        session?.navSupplier={
+                            val data=surfaceSource.snapshot()
+                            DashboardMessages.NavFields(title=data.getString("street", ""), totalDist=metersToDashboardTenths(data.getInt("remainingMeters",0)), eta=dashboardEta(data.getString("arriveHHMM", "")), turnDist=turnDistanceMeters(data.getString("turnDist", "")) ?: 0)
+                        }
+                        try {
+                            surfaceSource.startSurface(encoder.inputSurface) { error -> scope.launch { fail(error,"renderer") } }
+                            encoder.requestKeyframe()
+                            var fps=6
+                            var lastUnits=units
+                            var lastAcks=(session?.acksKey?.get() ?: 0)+(session?.acksFrame?.get() ?: 0)
+                            while (isActive) {
+                                delay(3000)
+                                if (session != null) {
+                                    val sent=units-lastUnits
+                                    val acks=session.acksKey.get()+session.acksFrame.get()
+                                    if (sent>0) {
+                                        fps=adaptiveFrameRate(fps,sent,acks-lastAcks)
+                                        surfaceSource.setFrameRate(fps); encoder.updateBitrate(fps)
+                                    }
+                                    lastUnits=units;lastAcks=acks
+                                }
+                            }
+                        } finally { surfaceSource.close(); if(source === surfaceSource) source=null }
+                    } else for(bitmap in pending) try { encoder.render(bitmap) } finally { bitmap.recycle() }
                 }
             } catch(e:CancellationException) { throw e }
             catch(t:Throwable) { withContext(Dispatchers.Main) { fail(t,"video_pipeline") } }
@@ -213,6 +288,7 @@ class RideService:Service() {
     }
     private fun startRenderer(selected:SceneSource) {
         source=if(selected==SceneSource.DEMO) DemoScene() else NavigationProvider.renderer(this)
+        if(source is SurfaceFrameSource) return
         source!!.start({ bitmap ->
             if(!finished) {
                 val owned=bitmap.copy(Bitmap.Config.ARGB_8888,false)
@@ -243,7 +319,7 @@ class RideService:Service() {
         val level=battery?.getIntExtra(BatteryManager.EXTRA_LEVEL,-1) ?: -1
         app.session.update { it.copy(frames=frames,packets=packets,lastFrameAgeMs=age) }
         val fps=(frames-previousFrames)*1000.0/maxOf(1,now-lastSampleAt)
-        log.event("pipeline.sample",mapOf("frames" to frames,"count" to units,"packets" to packets,"fps" to fps,"dropped" to dropped,"age_ms" to age,"session_ms" to now-startedAt,"interactive" to power.isInteractive,"locked" to getSystemService(KeyguardManager::class.java).isDeviceLocked,"power_save" to power.isPowerSaveMode,"thermal" to power.currentThermalStatus,"battery_pct" to level,"memory_mb" to (Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1_048_576))
+        log.event("pipeline.sample",mapOf("frames" to frames,"count" to units,"packets" to packets,"acks_frame" to (dash?.acksFrame?.get() ?: 0),"acks_key" to (dash?.acksKey?.get() ?: 0),"fps" to fps,"dropped" to dropped,"age_ms" to age,"maps_source_age_ms" to (source as? SurfaceFrameSource)?.sourceFrameAgeMs(),"session_ms" to now-startedAt,"interactive" to power.isInteractive,"locked" to getSystemService(KeyguardManager::class.java).isDeviceLocked,"power_save" to power.isPowerSaveMode,"thermal" to power.currentThermalStatus,"battery_pct" to level,"memory_mb" to (Runtime.getRuntime().totalMemory()-Runtime.getRuntime().freeMemory())/1_048_576))
         previousFrames=frames;lastSampleAt=now
         if(app.session.value.phase==SessionPhase.STREAMING && now-pipelineStartedAt>20_000 && (age==null || age>10_000)) fail(IllegalStateException("No fresh encoded frames"),"frame_stall")
     }

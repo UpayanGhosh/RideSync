@@ -5,6 +5,7 @@ import java.nio.ByteOrder
 
 data class Segment(val type: Int, val subtype: Int, val payload: ByteArray) {
     init { require(type in 0..255 && subtype in 0..255 && payload.size <= 65535) }
+    fun u8(): Int? = payload.firstOrNull()?.toInt()?.and(255)
 }
 object ControlCodec {
     fun encode(segments: List<Segment>, sequence: Int): ByteArray {
@@ -20,18 +21,18 @@ object ControlCodec {
     fun decode(packet: ByteArray): List<Segment> {
         require(packet.size in 8..65507) { "Invalid control datagram size" }
         val b = ByteBuffer.wrap(packet).order(ByteOrder.BIG_ENDIAN)
-        require((b.short.toInt() and 65535) == packet.size) { "Control length mismatch" }
+        val declared = b.short.toInt() and 65535
+        require(declared in 8..packet.size) { "Control length mismatch" }
+        b.limit(declared)
         val count = b.short.toInt() and 65535
-        require(count <= 256 && count <= (packet.size - 8) / 4) { "Invalid segment count" }
-        require(b.int == 0) { "Unsupported reserved header" }
+        require(count <= 256 && count <= (declared - 8) / 4) { "Invalid segment count" }
+        b.int // Dash firmware uses these header bytes.
         val result = List(count) {
             require(b.remaining() >= 4) { "Truncated TLV" }
             val type = b.get().toInt() and 255; val sub = b.get().toInt() and 255
             val size = b.short.toInt() and 65535
-            require(size <= b.remaining()) { "Truncated TLV payload" }
-            Segment(type, sub, ByteArray(size).also(b::get))
+            Segment(type, sub, ByteArray(minOf(size, b.remaining())).also(b::get))
         }
-        require(!b.hasRemaining()) { "Trailing control bytes" }
         return result
     }
 }

@@ -221,6 +221,9 @@ class MainActivity:ComponentActivity() {
                 Text("Send a moving pattern without starting a route. A phone check runs in the background.",color=Muted,fontSize=14.sp)
                 OutlinedButton(onClick={startRide(OutputTarget.TRIPPER, SceneSource.DEMO)},enabled=canStart && !dashName.isNullOrBlank(),modifier=Modifier.fillMaxWidth()) { Text("Test bike display") }
                 OutlinedButton(onClick={startRide(OutputTarget.SIMULATOR, SceneSource.DEMO)},enabled=canStart,modifier=Modifier.fillMaxWidth()) { Text("Test phone encoder") }
+                if (BuildConfig.FLAVOR == "gmaps") GmapsDiagnostics(canStart,
+                    onVdashDemo = { launchSession(SceneSource.DEMO, OutputTarget.VDASH, null, "") },
+                    onVdashMaps = { withSessionPermissions(false, true) { launchSession(SceneSource.NAVIGATION, OutputTarget.VDASH, null, "") } })
                 if (pairedDash != null) TextButton(enabled=canStart,onClick={app.savePairedDash(null)}) { Text("Forget saved bike") }
                 TextButton(enabled=canStart,onClick={manualWifi=!manualWifi}) { Text(if(manualWifi) "Use saved bike instead" else "Manual bike Wi-Fi setup") }
                 if(manualWifi) {
@@ -266,6 +269,10 @@ class MainActivity:ComponentActivity() {
                         }
                     }
                 }
+                if (BuildConfig.FLAVOR == "gmaps") {
+                    GmapsChecklist(canStart, !dashName.isNullOrBlank(),
+                        onBike = { withSessionPermissions(true, true) { launchSession(SceneSource.NAVIGATION, OutputTarget.TRIPPER, dashName, if (manualWifi) password else TRIPPER_FACTORY_PASSPHRASE) } })
+                } else {
                 Text("Destination",fontSize=21.sp,fontWeight=FontWeight.Medium)
                 if(confirmed && result!=null) {
                     Text(result!!.destination.display,fontSize=22.sp,fontWeight=FontWeight.Medium)
@@ -287,6 +294,7 @@ class MainActivity:ComponentActivity() {
                     OutlinedButton(onClick={startRide(OutputTarget.SIMULATOR)},enabled=canStart,modifier=Modifier.fillMaxWidth()) { Text("Navigate on phone") }
                     Text("Phone navigation works without a bike. Choose Navigate on bike to use both screens.",color=Muted,fontSize=13.sp)
                 } else if(!NavigationProvider.available) Text("Open Diagnostics to test the display.",color=Muted)
+                }
             }
             Text("${BuildConfig.VERSION_NAME}",color=Muted,fontSize=10.sp,letterSpacing=1.sp)
         }
