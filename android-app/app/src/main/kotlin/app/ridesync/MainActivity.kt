@@ -153,38 +153,49 @@ class MainActivity : ComponentActivity() {
         var diagnostics by rememberSaveable { mutableStateOf(false) }
         val session by app.session.collectAsStateWithLifecycle()
         val livePreview by app.livePreview.collectAsStateWithLifecycle()
-        val incoming by shared.collectAsStateWithLifecycle()
         val pairedDash by app.pairedDash.collectAsStateWithLifecycle()
         var destination by rememberSaveable { mutableStateOf("") }
+        var resolvingLink by remember { mutableStateOf(false) }
         var manualWifi by rememberSaveable { mutableStateOf(false) }
         var ssid by rememberSaveable { mutableStateOf("") }
         var password by remember { mutableStateOf("") }
         val scope = rememberCoroutineScope()
 
-        LaunchedEffect(incoming) {
-            if (incoming.isNotBlank()) {
-                diagnostics = false
-                val raw = incoming
-                shared.value = ""
-                var parsed = MapsImport.parse(raw)
-                if (parsed is ImportResult.Expand) {
-                    app.recorder.event("import.short_link")
-                    parsed = ShortLinkResolver.resolve(parsed.url) { status ->
-                        app.recorder.event("import.resolver", mapOf("status" to status))
+        LaunchedEffect(Unit) {
+            shared.collect { incoming ->
+                if (incoming.isNotBlank()) {
+                    diagnostics = false
+                    val raw = incoming
+                    shared.value = ""
+                    var parsed = MapsImport.parse(raw)
+                    if (parsed is ImportResult.Expand) {
+                        resolvingLink = true
+                        exportMessage = "Resolving shared Maps link…"
+                        try {
+                            app.recorder.event("import.short_link")
+                            parsed = ShortLinkResolver.resolve(parsed.url) { status ->
+                                app.recorder.event("import.resolver", mapOf("status" to status))
+                            }
+                        } finally { resolvingLink = false }
                     }
-                }
-                destination = when (val value = parsed) {
-                    is ImportResult.Ready -> {
-                        val place = value.route.destination
-                        if (place.latitude != null && place.longitude != null) "${place.latitude},${place.longitude}" else place.display
+                    destination = when (val value = parsed) {
+                        is ImportResult.Ready -> {
+                            exportMessage = ""
+                            val place = value.route.destination
+                            if (place.latitude != null && place.longitude != null) "${place.latitude},${place.longitude}" else place.display
+                        }
+                        is ImportResult.Unsupported -> {
+                            exportMessage = value.reason
+                            raw.trim()
+                        }
+                        is ImportResult.Expand -> raw.trim()
                     }
-                    else -> raw.trim()
                 }
             }
         }
 
         val dashName = if (manualWifi) ssid else pairedDash
-        val canStart = !session.active
+        val canStart = !session.active && !resolvingLink
         fun startDemo(target: OutputTarget) {
             val bike = target == OutputTarget.TRIPPER
             if (!canStart || (bike && dashName.isNullOrBlank())) return

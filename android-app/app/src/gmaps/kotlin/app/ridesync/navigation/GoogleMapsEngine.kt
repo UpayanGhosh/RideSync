@@ -52,6 +52,7 @@ class GoogleMapsEngine(
     @Volatile private var fps = 6
     @Volatile private var data = android.os.Bundle()
     @Volatile private var navigationProjected = false
+    @Volatile private var mapsDisplayActive = false
     @Volatile private var requireFreshFrame = true
     private var feedThread: Thread? = null
     private var menu = false
@@ -169,8 +170,11 @@ class GoogleMapsEngine(
                                 h.setDataConsent(prefs.getBoolean("caller", false), prefs.getBoolean("media", false))
                                 if (!destinationLaunched && dest.isNotEmpty()) {
                                     destinationLaunched = true
-                                    if (h.startNavigation(display, dest) == "ok") {
+                                    val launchResult = h.startNavigation(display, dest)
+                                    (context as? RideSyncApp)?.recorder?.event("maps.start_nav", mapOf("status" to launchResult))
+                                    if (launchResult == "ok") {
                                         moved = true
+                                        mapsDisplayActive = true
                                         lastLaunch = SystemClock.elapsedRealtime()
                                     }
                                 }
@@ -183,6 +187,7 @@ class GoogleMapsEngine(
                                 val projected = active && (arrivalAt == 0L || now - arrivalAt < 45_000)
                                 if (projected && !navigationProjected) requireFreshFrame = true
                                 navigationProjected = projected
+                                mapsDisplayActive = projected || moved
                                 if (navigationProjected) {
                                     inactiveAt = 0
                                     val taskInfo = h.mapsTask().split(" ")
@@ -207,7 +212,7 @@ class GoogleMapsEngine(
                                     if (inactiveAt == 0L) inactiveAt = now
                                     if ((arrivalAt != 0L && now - arrivalAt >= 45_000) || now - inactiveAt >= 20_000) {
                                         val task = h.mapsTask().substringBefore(" ").toIntOrNull()
-                                        if (task != null && h.moveTask(task, 0) == "ok") { moved = false; resumePending = false }
+                                        if (task != null && h.moveTask(task, 0) == "ok") { moved = false; mapsDisplayActive = false; resumePending = false }
                                     }
                                 }
                                 Thread.sleep(1000)
@@ -223,10 +228,14 @@ class GoogleMapsEngine(
         override fun onServiceDisconnected(name: ComponentName) { if (!closed) failure(IllegalStateException("Shizuku helper disconnected")) }
     }
 
-    private fun renderPreview(bitmap: Bitmap?, state: OverlayState, now: Long) {
+    private fun renderPreview(bitmap: Bitmap?, showMap: Boolean, now: Long) {
         val app = context as? RideSyncApp ?: return
         if (!app.previewEnabled || now - lastPreviewAt < 120) return
         lastPreviewAt = now
+        if (!showMap || bitmap == null || bitmap.width < 1540 || bitmap.height < 760) {
+            app.publishPreview(null)
+            return
+        }
         val pw = 820
         val ph = 760
         try {
@@ -246,17 +255,13 @@ class GoogleMapsEngine(
             val canvas = node.beginRecording()
             try {
                 canvas.drawColor(android.graphics.Color.BLACK)
-                if (state.active && bitmap != null && bitmap.width >= 1540 && bitmap.height >= 760) {
-                    // Full clean Google Maps canvas (right of Maps' left instruction panel)
-                    canvas.drawBitmap(
-                        bitmap,
-                        android.graphics.Rect(720, 0, 1540, 760),
-                        android.graphics.Rect(0, 0, pw, ph),
-                        android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
-                    )
-                } else {
-                    CircularOverlay.draw(canvas, bitmap, state)
-                }
+                // Full clean Google Maps canvas (right of Maps' left instruction panel)
+                canvas.drawBitmap(
+                    bitmap,
+                    android.graphics.Rect(720, 0, 1540, 760),
+                    android.graphics.Rect(0, 0, pw, ph),
+                    android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG)
+                )
             } finally { node.endRecording() }
             renderer.createRenderRequest().syncAndDraw()
             val image = target.acquireLatestImage() ?: return
@@ -294,7 +299,8 @@ class GoogleMapsEngine(
             if (closed) return
             try {
                 val bitmap = heldBitmap
-                val mapsOnly = if (navigationProjected) runCatching { helper?.mapsOwnsDisplay() == true }.getOrDefault(false) else false
+                val showPhoneMap = navigationProjected || mapsDisplayActive
+                val mapsOnly = if (showPhoneMap) runCatching { helper?.mapsOwnsDisplay() == true }.getOrDefault(false) else false
                 if (!navigationProjected || (mapsOnly && bitmap != null && !requireFreshFrame)) {
                     val now = SystemClock.elapsedRealtime()
                     val overlayState = OverlayState(
@@ -310,7 +316,7 @@ class GoogleMapsEngine(
                         val canvas = surface.lockHardwareCanvas()
                         try { CircularOverlay.draw(canvas, bitmap, overlayState) }
                         finally { surface.unlockCanvasAndPost(canvas) }
-                        renderPreview(bitmap, overlayState, now)
+                        renderPreview(bitmap, showPhoneMap, now)
                         val r = reader
                         if (navigationProjected && r != null && now - lastBlackCheck >= 2000 && !checkingBlack) checkBlack(r, now)
                     }
@@ -331,7 +337,7 @@ class GoogleMapsEngine(
             ?: return
         var buffer: HardwareBuffer? = null
         try {
-            if (!navigationProjected || !runCatching { helper?.mapsOwnsDisplay() == true }.getOrDefault(false)) {
+            if (!mapsDisplayActive || !runCatching { helper?.mapsOwnsDisplay() == true }.getOrDefault(false)) {
                 discardHeld(); requireFreshFrame = true; return
             }
             buffer = image.hardwareBuffer ?: return

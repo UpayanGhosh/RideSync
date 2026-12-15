@@ -120,6 +120,7 @@ class DashHelper : IDashHelper.Stub() {
         val dest = destination?.trim()?.take(256).orEmpty()
         if (displayId != target || client == null || dest.isEmpty()) return "unavailable"
         blockPip()
+        task()?.let { (id, onDisplay) -> if (onDisplay != target) command("am", "display", "move-stack", id.toString(), target.toString()) }
         val uri = "google.navigation:q=${Uri.encode(dest)}&mode=l"
         return if (command("am", "start", "--display", target.toString(), "-a", "android.intent.action.VIEW", "-d", uri, MAPS) != null) "ok" else "unavailable"
     }
